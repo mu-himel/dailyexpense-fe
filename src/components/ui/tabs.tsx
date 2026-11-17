@@ -1,28 +1,73 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import ExpenseGrid, {
   createExpenseGroup,
   type ExpenseGroup,
 } from "@/components/expenses/expense-grid";
 import CreateTabModal from "@/components/ui/create-tab-modal";
 import Icon from "@/components/ui/icon";
+import type { RunningCostDetail } from "@/components/ui/running-cost-aside";
 
 type Tab = {
   id: string;
   label: string;
   month: number;
   year: number;
+  /** Monthly budget amount entered when the tab was created. */
+  budget: number | null;
   groups: ExpenseGroup[];
 };
 
-export default function Tabs() {
+export default function Tabs({
+  onRunningCostChange,
+}: {
+  onRunningCostChange: (detail: RunningCostDetail | null) => void;
+}) {
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const activeTab = tabs.find((tab) => tab.id === activeId) ?? null;
+  const selectedGroup =
+    activeTab?.groups.find((group) => group.id === selectedGroupId) ?? null;
+
+  const runningCostDetail = useMemo<RunningCostDetail | null>(() => {
+    if (!activeTab || !selectedGroup) return null;
+
+    const groupsUpToDate = activeTab.groups.filter(
+      (group) => group.date <= selectedGroup.date,
+    );
+
+    let runningCost = 0;
+    let totalExtraCost = 0;
+
+    for (const group of groupsUpToDate) {
+      for (const item of group.items) {
+        const amount = item.amount ?? 0;
+
+        runningCost += amount;
+
+        if (item.expenseType !== "Regular") {
+          totalExtraCost += amount;
+        }
+      }
+    }
+
+    return {
+      date: selectedGroup.date,
+      runningCost,
+      totalExtraCost,
+      cashInHand:
+        activeTab.budget === null ? null : activeTab.budget - runningCost,
+    };
+  }, [activeTab, selectedGroup]);
+
+  useEffect(() => {
+    onRunningCostChange(runningCostDetail);
+  }, [onRunningCostChange, runningCostDetail]);
 
   function scrollTabs(direction: -1 | 1) {
     scrollRef.current?.scrollBy({
@@ -31,12 +76,18 @@ export default function Tabs() {
     });
   }
 
-  function addTab(label: string, month: number, year: number) {
+  function addTab(
+    label: string,
+    month: number,
+    year: number,
+    budget: number | null,
+  ) {
     const tab: Tab = {
       id: crypto.randomUUID(),
       label,
       month,
       year,
+      budget,
       groups: [createExpenseGroup(month, year)],
     };
 
@@ -131,6 +182,8 @@ export default function Tabs() {
             year={activeTab.year}
             groups={activeTab.groups}
             onGroupsChange={(groups) => updateGroups(activeTab.id, groups)}
+            selectedGroupId={selectedGroupId}
+            onSelectDate={(group) => setSelectedGroupId(group.id)}
           />
         </div>
       ) : (

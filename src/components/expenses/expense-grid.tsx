@@ -89,6 +89,8 @@ type ExpenseGridProps = {
   year: number;
   groups: ExpenseGroup[];
   onGroupsChange: (groups: ExpenseGroup[]) => void;
+  selectedGroupId?: string | null;
+  onSelectDate?: (group: ExpenseGroup) => void;
 };
 
 type EditableField = "unit" | "amount";
@@ -106,6 +108,8 @@ export default function ExpenseGrid({
   year,
   groups,
   onGroupsChange,
+  selectedGroupId = null,
+  onSelectDate,
 }: ExpenseGridProps) {
   const itemInputRefs = useRef(new Map<string, HTMLInputElement>());
   const pendingFocusId = useRef<string | null>(null);
@@ -285,7 +289,12 @@ export default function ExpenseGrid({
                 {itemIndex === 0 ? (
                   <td
                     rowSpan={group.items.length}
-                    className={`${bodyCell} align-top transition-colors hover:bg-emerald-50`}
+                    onClick={() => onSelectDate?.(group)}
+                    className={`${bodyCell} cursor-pointer align-top transition-colors ${
+                      group.id === selectedGroupId
+                        ? "bg-emerald-50"
+                        : "hover:bg-emerald-50"
+                    }`}
                   >
                     <input
                       type="date"
@@ -293,8 +302,9 @@ export default function ExpenseGrid({
                       onChange={(event) =>
                         updateDate(group.id, event.target.value)
                       }
+                      onFocus={() => onSelectDate?.(group)}
                       aria-label={`Date for group ${groupIndex + 1}`}
-                      className="h-10 w-full min-w-0 bg-transparent px-2 font-mono text-xs text-zinc-900 outline-none transition-colors hover:text-emerald-700 focus:bg-emerald-50"
+                      className="h-10 w-full min-w-0 cursor-pointer bg-transparent px-2 font-mono text-xs text-zinc-900 outline-none transition-colors hover:text-emerald-700 focus:bg-emerald-50"
                     />
                   </td>
                 ) : null}

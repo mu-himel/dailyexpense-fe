@@ -19,7 +19,12 @@ const MONTHS = [
 ];
 
 type CreateTabModalProps = {
-  onCreate: (label: string, month: number, year: number) => void;
+  onCreate: (
+    label: string,
+    month: number,
+    year: number,
+    budget: number | null,
+  ) => void;
   onClose: () => void;
 };
 
@@ -33,6 +38,7 @@ export default function CreateTabModal({
   });
   const [month, setMonth] = useState(now.month);
   const [year, setYear] = useState(now.year);
+  const [budget, setBudget] = useState("");
 
   const years = Array.from({ length: 11 }, (_, index) => now.year - 5 + index);
 
@@ -53,7 +59,12 @@ export default function CreateTabModal({
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    onCreate(`${MONTHS[month]} ${year}`, month, year);
+    onCreate(
+      `${MONTHS[month]} ${year}`,
+      month,
+      year,
+      budget === "" ? null : Number(budget),
+    );
     onClose();
   }
 
@@ -73,7 +84,7 @@ export default function CreateTabModal({
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 id="create-tab-title" className="text-lg font-semibold">
-              Create tab
+              Create Monthly Expense
             </h2>
             <p className="mt-1 text-sm text-zinc-500">
               Choose the month and year for this tab.
@@ -122,6 +133,20 @@ export default function CreateTabModal({
               </select>
             </label>
           </div>
+
+          <label className="mt-4 flex flex-col gap-1.5">
+            <span className="text-sm font-medium">Monthly budget</span>
+            <input
+              type="number"
+              inputMode="decimal"
+              min="0"
+              step="0.01"
+              value={budget}
+              onChange={(event) => setBudget(event.target.value)}
+              placeholder="0.00"
+              className="h-10 rounded-lg border border-zinc-300 bg-white px-3 text-sm outline-none transition-colors placeholder:text-zinc-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+            />
+          </label>
 
           <div className="mt-6 flex justify-end gap-2">
             <button
