@@ -2,29 +2,11 @@
 
 import { useEffect, useState } from "react";
 import Icon from "@/components/ui/icon";
-
-const MONTHS = [
-  "January",
-  "February",
-  "March",
-  "April",
-  "May",
-  "June",
-  "July",
-  "August",
-  "September",
-  "October",
-  "November",
-  "December",
-];
+import { MONTHS } from "@/lib/months";
+import { createMonthlyExpense } from "@/lib/monthly-expense-service";
 
 type CreateTabModalProps = {
-  onCreate: (
-    label: string,
-    month: number,
-    year: number,
-    budget: number | null,
-  ) => void;
+  onCreate: (month: number, year: number) => void;
   onClose: () => void;
 };
 
@@ -39,6 +21,8 @@ export default function CreateTabModal({
   const [month, setMonth] = useState(now.month);
   const [year, setYear] = useState(now.year);
   const [budget, setBudget] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const years = Array.from({ length: 11 }, (_, index) => now.year - 5 + index);
 
@@ -57,14 +41,28 @@ export default function CreateTabModal({
     };
   }, [onClose]);
 
-  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    onCreate(
-      `${MONTHS[month]} ${year}`,
-      month,
-      year,
-      budget === "" ? null : Number(budget),
-    );
+    if (isSaving) return;
+
+    const budgetAmount = budget === "" ? 0 : Number(budget);
+
+    setIsSaving(true);
+    setError(null);
+
+    try {
+      await createMonthlyExpense({
+        month: month + 1,
+        year,
+        budgetAmount,
+      });
+    } catch {
+      setError("Could not save the monthly expense. Please try again.");
+      setIsSaving(false);
+      return;
+    }
+
+    onCreate(month, year);
     onClose();
   }
 
@@ -148,19 +146,27 @@ export default function CreateTabModal({
             />
           </label>
 
+          {error ? (
+            <p role="alert" className="mt-3 text-sm text-red-600">
+              {error}
+            </p>
+          ) : null}
+
           <div className="mt-6 flex justify-end gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="h-10 cursor-pointer rounded-lg border border-zinc-300 px-4 text-sm font-medium text-zinc-600 transition-colors hover:bg-zinc-50"
+              disabled={isSaving}
+              className="h-10 cursor-pointer rounded-lg border border-zinc-300 px-4 text-sm font-medium text-zinc-600 transition-colors hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-60"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="h-10 cursor-pointer rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
+              disabled={isSaving}
+              className="h-10 cursor-pointer rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              Create
+              {isSaving ? "Saving…" : "Create"}
             </button>
           </div>
         </form>
