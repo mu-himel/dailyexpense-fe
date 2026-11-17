@@ -35,3 +35,15 @@ export async function createProduct(input: {
     unit: input.unit.trim(),
   });
 }
+
+export async function updateProduct(input: {
+  id: Product["id"];
+  name: string;
+  unit: string;
+}): Promise<Product> {
+  return api.patch<Product>("/products", {
+    id: input.id,
+    name: input.name.trim(),
+    unit: input.unit.trim(),
+  });
+}

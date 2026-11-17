@@ -95,6 +95,8 @@ type ExpenseGridProps = {
 
 type EditableField = "unit" | "amount";
 
+type FocusField = "item" | "expenseType";
+
 const headerCell =
   "border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-zinc-50";
 
@@ -112,7 +114,10 @@ export default function ExpenseGrid({
   onSelectDate,
 }: ExpenseGridProps) {
   const itemInputRefs = useRef(new Map<string, HTMLInputElement>());
-  const pendingFocusId = useRef<string | null>(null);
+  const expenseTypeRefs = useRef(new Map<string, HTMLSelectElement>());
+  const unitInputRefs = useRef(new Map<string, HTMLInputElement>());
+  const amountInputRefs = useRef(new Map<string, HTMLInputElement>());
+  const pendingFocus = useRef<{ id: string; field: FocusField } | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
 
   useEffect(() => {
@@ -132,14 +137,18 @@ export default function ExpenseGrid({
   }, []);
 
   useEffect(() => {
-    const id = pendingFocusId.current;
-    if (!id) return;
+    const pending = pendingFocus.current;
+    if (!pending) return;
 
-    const input = itemInputRefs.current.get(id);
-    if (!input) return;
+    const element =
+      pending.field === "item"
+        ? itemInputRefs.current.get(pending.id)
+        : expenseTypeRefs.current.get(pending.id);
 
-    input.focus();
-    pendingFocusId.current = null;
+    if (!element) return;
+
+    element.focus();
+    pendingFocus.current = null;
   }, [groups]);
 
   function updateDate(groupId: string, date: string) {
@@ -175,6 +184,8 @@ export default function ExpenseGrid({
     itemId: string,
     product: Product,
   ) {
+    pendingFocus.current = { id: itemId, field: "expenseType" };
+
     onGroupsChange(
       groups.map((group) =>
         group.id === groupId
@@ -233,7 +244,7 @@ export default function ExpenseGrid({
 
   function addItem(groupId: string) {
     const newItem = createExpenseItem();
-    pendingFocusId.current = newItem.id;
+    pendingFocus.current = { id: newItem.id, field: "item" };
 
     onGroupsChange(
       groups.map((group) =>
@@ -337,6 +348,13 @@ export default function ExpenseGrid({
 
                 <td className={bodyCell}>
                   <select
+                    ref={(element) => {
+                      if (element) {
+                        expenseTypeRefs.current.set(item.id, element);
+                      } else {
+                        expenseTypeRefs.current.delete(item.id);
+                      }
+                    }}
                     value={item.expenseType}
                     onChange={(event) =>
                       updateExpenseType(
@@ -345,6 +363,12 @@ export default function ExpenseGrid({
                         event.target.value as ExpenseType,
                       )
                     }
+                    onKeyDown={(event) => {
+                      if (event.key !== "Tab" || event.shiftKey) return;
+
+                      event.preventDefault();
+                      unitInputRefs.current.get(item.id)?.focus();
+                    }}
                     aria-label={`Expense type, date row ${groupIndex + 1}, item ${itemIndex + 1}`}
                     className={`${inputClass} cursor-pointer`}
                   >
@@ -358,6 +382,13 @@ export default function ExpenseGrid({
 
                 <td className={bodyCell}>
                   <input
+                    ref={(element) => {
+                      if (element) {
+                        unitInputRefs.current.set(item.id, element);
+                      } else {
+                        unitInputRefs.current.delete(item.id);
+                      }
+                    }}
                     type="number"
                     inputMode="decimal"
                     min="0"
@@ -373,6 +404,12 @@ export default function ExpenseGrid({
                           : Number(event.target.value),
                       )
                     }
+                    onKeyDown={(event) => {
+                      if (event.key !== "Tab" || event.shiftKey) return;
+
+                      event.preventDefault();
+                      amountInputRefs.current.get(item.id)?.focus();
+                    }}
                     placeholder="0.00"
                     aria-label={`Unit, date row ${groupIndex + 1}, item ${itemIndex + 1}`}
                     className={`${inputClass} text-right`}
@@ -381,6 +418,13 @@ export default function ExpenseGrid({
 
                 <td className={bodyCell}>
                   <input
+                    ref={(element) => {
+                      if (element) {
+                        amountInputRefs.current.set(item.id, element);
+                      } else {
+                        amountInputRefs.current.delete(item.id);
+                      }
+                    }}
                     type="number"
                     inputMode="decimal"
                     min="0"

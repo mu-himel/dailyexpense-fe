@@ -114,4 +114,13 @@ export const api = {
   ) {
     return request<T>(endpoint, { method: "POST", body, query, signal });
   },
+
+  patch<T>(
+    endpoint: string,
+    body?: unknown,
+    query?: QueryParams,
+    signal?: AbortSignal,
+  ) {
+    return request<T>(endpoint, { method: "PATCH", body, query, signal });
+  },
 };

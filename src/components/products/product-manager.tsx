@@ -1,9 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import Icon from "@/components/ui/icon";
 import {
   createProduct,
   listProducts,
+  updateProduct,
+  type Product,
   type ProductPage,
 } from "@/lib/product-service";
 
@@ -12,6 +15,49 @@ const PAGE_SIZE = 10;
 const inputClass =
   "h-10 w-full rounded-lg border border-zinc-300 bg-white px-3 text-sm outline-none transition-colors placeholder:text-zinc-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20";
 
+const inlineInputClass =
+  "h-9 w-full rounded-md border border-zinc-300 bg-white px-2 text-sm outline-none transition-colors placeholder:text-zinc-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20";
+
+type IconButtonProps = {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  tone?: "default" | "primary";
+  className?: string;
+  children: ReactNode;
+};
+
+function IconButton({
+  label,
+  onClick,
+  disabled = false,
+  tone = "default",
+  className = "",
+  children,
+}: IconButtonProps) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      className={`group/tip relative flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+        tone === "primary"
+          ? "border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700"
+          : "border-zinc-300 bg-white text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900"
+      } ${className}`}
+    >
+      {children}
+      <span
+        role="tooltip"
+        className="pointer-events-none absolute top-1/2 right-full z-10 mr-2 -translate-y-1/2 whitespace-nowrap rounded bg-zinc-900 px-2 py-1 text-xs font-medium text-white opacity-0 shadow-sm transition-opacity group-hover/tip:opacity-100 group-focus-visible/tip:opacity-100"
+      >
+        {label}
+      </span>
+    </button>
+  );
+}
+
 export default function ProductManager() {
   const [result, setResult] = useState<ProductPage | null>(null);
   const [page, setPage] = useState(0);
@@ -19,6 +65,10 @@ export default function ProductManager() {
   const [unit, setUnit] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [editingId, setEditingId] = useState<Product["id"] | null>(null);
+  const [draftName, setDraftName] = useState("");
+  const [draftUnit, setDraftUnit] = useState("");
+  const [savingId, setSavingId] = useState<Product["id"] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -46,6 +96,7 @@ export default function ProductManager() {
 
   function goToPage(nextPage: number) {
     if (nextPage === page) return;
+    cancelEditing();
     setLoading(true);
     setPage(nextPage);
   }
@@ -82,6 +133,68 @@ export default function ProductManager() {
       setLoading(false);
     } finally {
       setSaving(false);
+    }
+  }
+
+  function startEditing(product: Product) {
+    setEditingId(product.id);
+    setDraftName(product.name ?? "");
+    setDraftUnit(product.unit ?? "");
+    setError(null);
+  }
+
+  function cancelEditing() {
+    setEditingId(null);
+    setDraftName("");
+    setDraftUnit("");
+  }
+
+  async function saveEditing(id: Product["id"]) {
+    if (savingId !== null) return;
+
+    const trimmedName = draftName.trim();
+    const trimmedUnit = draftUnit.trim();
+
+    if (!trimmedName || !trimmedUnit) {
+      setError("Product name and unit are required.");
+      return;
+    }
+
+    setError(null);
+    setSavingId(id);
+
+    try {
+      await updateProduct({ id, name: trimmedName, unit: trimmedUnit });
+      setResult((current) =>
+        current
+          ? {
+              ...current,
+              items: current.items.map((item) =>
+                item.id === id
+                  ? { ...item, name: trimmedName, unit: trimmedUnit }
+                  : item,
+              ),
+            }
+          : current,
+      );
+      cancelEditing();
+    } catch {
+      setError("Could not update the product. Please try again.");
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  function handleEditKeyDown(
+    event: React.KeyboardEvent<HTMLInputElement>,
+    id: Product["id"],
+  ) {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void saveEditing(id);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      cancelEditing();
     }
   }
 
@@ -154,7 +267,7 @@ export default function ProductManager() {
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[480px] border-collapse text-sm">
+          <table className="w-full min-w-[560px] border-collapse text-sm">
             <thead>
               <tr>
                 <th
@@ -175,6 +288,12 @@ export default function ProductManager() {
                 >
                   Unit
                 </th>
+                <th
+                  scope="col"
+                  className="w-24 bg-zinc-900 px-4 py-2.5 text-right text-xs font-semibold uppercase tracking-wide text-zinc-50"
+                >
+                  Actions
+                </th>
               </tr>
             </thead>
 
@@ -182,7 +301,7 @@ export default function ProductManager() {
               {loading || !result ? (
                 <tr>
                   <td
-                    colSpan={3}
+                    colSpan={4}
                     className="px-4 py-12 text-center text-sm text-zinc-500"
                   >
                     Loading products…
@@ -191,27 +310,103 @@ export default function ProductManager() {
               ) : result.items.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={3}
+                    colSpan={4}
                     className="px-4 py-12 text-center text-sm text-zinc-500"
                   >
                     No products yet. Add your first product above.
                   </td>
                 </tr>
               ) : (
-                result.items.map((product, index) => (
-                  <tr
-                    key={product.id}
-                    className="transition-colors hover:bg-zinc-50"
-                  >
-                    <td className="px-4 py-3 font-mono text-xs text-zinc-500">
-                      {result.page * PAGE_SIZE + index + 1}
-                    </td>
-                    <td className="px-4 py-3 font-medium">{product.name}</td>
-                    <td className="px-4 py-3 text-zinc-600">
-                      {product.unit}
-                    </td>
-                  </tr>
-                ))
+                result.items.map((product, index) => {
+                  const isEditing = product.id === editingId;
+                  const isRowSaving = product.id === savingId;
+
+                  return (
+                    <tr
+                      key={product.id}
+                      className="group transition-colors hover:bg-zinc-50"
+                    >
+                      <td className="px-4 py-3 font-mono text-xs text-zinc-500">
+                        {result.page * PAGE_SIZE + index + 1}
+                      </td>
+
+                      {isEditing ? (
+                        <>
+                          <td className="px-2 py-2">
+                            <input
+                              type="text"
+                              autoFocus
+                              value={draftName}
+                              onChange={(event) =>
+                                setDraftName(event.target.value)
+                              }
+                              onKeyDown={(event) =>
+                                handleEditKeyDown(event, product.id)
+                              }
+                              aria-label={`Name for ${product.name}`}
+                              maxLength={80}
+                              className={inlineInputClass}
+                            />
+                          </td>
+                          <td className="px-2 py-2">
+                            <input
+                              type="text"
+                              value={draftUnit}
+                              onChange={(event) =>
+                                setDraftUnit(event.target.value)
+                              }
+                              onKeyDown={(event) =>
+                                handleEditKeyDown(event, product.id)
+                              }
+                              aria-label={`Unit for ${product.name}`}
+                              maxLength={30}
+                              className={inlineInputClass}
+                            />
+                          </td>
+                          <td className="px-2 py-2">
+                            <div className="flex items-center justify-end gap-1">
+                              <IconButton
+                                label="Save changes"
+                                tone="primary"
+                                onClick={() => void saveEditing(product.id)}
+                                disabled={isRowSaving}
+                              >
+                                <Icon name="check" className="h-4 w-4" />
+                              </IconButton>
+                              <IconButton
+                                label="Cancel"
+                                onClick={cancelEditing}
+                                disabled={isRowSaving}
+                              >
+                                <Icon name="close" className="h-4 w-4" />
+                              </IconButton>
+                            </div>
+                          </td>
+                        </>
+                      ) : (
+                        <>
+                          <td className="px-4 py-3 font-medium">
+                            {product.name}
+                          </td>
+                          <td className="px-4 py-3 text-zinc-600">
+                            {product.unit || "—"}
+                          </td>
+                          <td className="px-2 py-3">
+                            <div className="flex items-center justify-end">
+                              <IconButton
+                                label={`Edit ${product.name}`}
+                                onClick={() => startEditing(product)}
+                                className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                              >
+                                <Icon name="edit" className="h-4 w-4" />
+                              </IconButton>
+                            </div>
+                          </td>
+                        </>
+                      )}
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

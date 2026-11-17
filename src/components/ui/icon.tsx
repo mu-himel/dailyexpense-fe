@@ -6,7 +6,9 @@ export type IconName =
   | "chevron-down"
   | "close"
   | "plus"
-  | "trash";
+  | "trash"
+  | "edit"
+  | "check";
 
 const ICON_PATHS: Record<IconName, ReactNode> = {
   "chevron-left": <path d="M15 18l-6-6 6-6" />,
@@ -33,6 +35,13 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
       <path d="M14 11v6" />
     </>
   ),
+  edit: (
+    <>
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z" />
+    </>
+  ),
+  check: <path d="M20 6L9 17l-5-5" />,
 };
 
 type IconProps = {
