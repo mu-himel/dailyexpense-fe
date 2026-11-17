@@ -1,12 +1,19 @@
 import type { NextConfig } from "next";
 
-const apiBaseUrl = (
-  process.env.API_BASE_URL ?? "/api/v1"
-).replace(/\/+$/, "");
-const isDev = process.env.NODE_ENV === 'development';
+const isDev = process.env.NODE_ENV === "development";
+
+// In development the API is proxied to the local backend; the production
+// build talks to the same-origin `/api/v1` path.
+const defaultApiBaseUrl = isDev ? "http://localhost:5000/api/v1" : "/api/v1";
+
+const apiBaseUrl = (process.env.API_BASE_URL ?? defaultApiBaseUrl).replace(
+  /\/+$/,
+  "",
+);
+
 const nextConfig: NextConfig = {
   /* config options here */
-    ...(isDev ? {} : { output: 'export' }),
+  ...(isDev ? {} : { output: "export" }),
   images: { unoptimized: true },
   trailingSlash: true,
   turbopack: {
