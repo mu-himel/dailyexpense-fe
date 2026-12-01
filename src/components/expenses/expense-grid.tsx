@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import ProductCombobox from "@/components/expenses/product-combobox";
+import DateField from "@/components/ui/date-field";
 import Icon from "@/components/ui/icon";
+import { createExpense } from "@/lib/expense-service";
 import { listProducts, type Product } from "@/lib/product-service";
 
 export type ExpenseType = "Regular" | "Monthly Fixed" | "One Time Cost";
@@ -91,6 +93,8 @@ type ExpenseGridProps = {
   onGroupsChange: (groups: ExpenseGroup[]) => void;
   selectedGroupId?: string | null;
   onSelectDate?: (group: ExpenseGroup) => void;
+  /** True while the month's expense groups are being fetched. */
+  loading?: boolean;
 };
 
 type EditableField = "unit" | "amount";
@@ -112,13 +116,21 @@ export default function ExpenseGrid({
   onGroupsChange,
   selectedGroupId = null,
   onSelectDate,
+  loading = false,
 }: ExpenseGridProps) {
   const itemInputRefs = useRef(new Map<string, HTMLInputElement>());
   const expenseTypeRefs = useRef(new Map<string, HTMLSelectElement>());
   const unitInputRefs = useRef(new Map<string, HTMLInputElement>());
   const amountInputRefs = useRef(new Map<string, HTMLInputElement>());
   const pendingFocus = useRef<{ id: string; field: FocusField } | null>(null);
+  const groupsRef = useRef(groups);
   const [products, setProducts] = useState<Product[]>([]);
+  const [addingDate, setAddingDate] = useState(false);
+  const [dateError, setDateError] = useState<string | null>(null);
+
+  useEffect(() => {
+    groupsRef.current = groups;
+  }, [groups]);
 
   useEffect(() => {
     let cancelled = false;
@@ -255,7 +267,9 @@ export default function ExpenseGrid({
     );
   }
 
-  function addDate() {
+  async function addDate() {
+    if (addingDate || loading) return;
+
     const lastGroup = groups[groups.length - 1];
     const date = lastGroup
       ? nextDateISO(lastGroup.date, month, year)
@@ -263,12 +277,55 @@ export default function ExpenseGrid({
 
     if (!date) return;
 
-    onGroupsChange([...groups, createExpenseGroup(month, year, date)]);
+    setAddingDate(true);
+    setDateError(null);
+
+    try {
+      const created = await createExpense(date);
+
+      const responseDate = created?.currentDate;
+      const createdDate =
+        typeof responseDate === "string" && /^\d{4}-\d{2}-\d{2}/.test(responseDate)
+          ? responseDate.slice(0, 10)
+          : date;
+
+      onGroupsChange([
+        ...groupsRef.current,
+        createExpenseGroup(month, year, createdDate),
+      ]);
+    } catch {
+      setDateError("Could not add the date. Please try again.");
+    } finally {
+      setAddingDate(false);
+    }
   }
 
   const lastGroup = groups[groups.length - 1];
   const canAddDate =
     !lastGroup || nextDateISO(lastGroup.date, month, year) !== null;
+
+  function renderDateCell(
+    group: ExpenseGroup,
+    groupIndex: number,
+    rowSpan?: number,
+  ) {
+    return (
+      <td
+        rowSpan={rowSpan}
+        onClick={() => onSelectDate?.(group)}
+        className={`${bodyCell} cursor-pointer align-top transition-colors ${
+          group.id === selectedGroupId ? "bg-emerald-50" : "hover:bg-emerald-50"
+        }`}
+      >
+        <DateField
+          value={group.date}
+          onChange={(value) => updateDate(group.id, value)}
+          onFocus={() => onSelectDate?.(group)}
+          ariaLabel={`Date for group ${groupIndex + 1}`}
+        />
+      </td>
+    );
+  }
 
   return (
     <div className="overflow-x-auto">
@@ -297,28 +354,9 @@ export default function ExpenseGrid({
           <tbody key={group.id}>
             {group.items.map((item, itemIndex) => (
               <tr key={item.id}>
-                {itemIndex === 0 ? (
-                  <td
-                    rowSpan={group.items.length}
-                    onClick={() => onSelectDate?.(group)}
-                    className={`${bodyCell} cursor-pointer align-top transition-colors ${
-                      group.id === selectedGroupId
-                        ? "bg-emerald-50"
-                        : "hover:bg-emerald-50"
-                    }`}
-                  >
-                    <input
-                      type="date"
-                      value={group.date}
-                      onChange={(event) =>
-                        updateDate(group.id, event.target.value)
-                      }
-                      onFocus={() => onSelectDate?.(group)}
-                      aria-label={`Date for group ${groupIndex + 1}`}
-                      className="h-10 w-full min-w-0 cursor-pointer bg-transparent px-2 font-mono text-xs text-zinc-900 outline-none transition-colors hover:text-emerald-700 focus:bg-emerald-50"
-                    />
-                  </td>
-                ) : null}
+                {itemIndex === 0
+                  ? renderDateCell(group, groupIndex, group.items.length)
+                  : null}
 
                 <td className={bodyCell}>
                   <ProductCombobox
@@ -449,7 +487,11 @@ export default function ExpenseGrid({
             ))}
 
             <tr>
-              <td className={bodyCell} />
+              {group.items.length === 0 ? (
+                renderDateCell(group, groupIndex)
+              ) : (
+                <td className={bodyCell} />
+              )}
               <td colSpan={4} className={bodyCell}>
                 <button
                   type="button"
@@ -470,12 +512,18 @@ export default function ExpenseGrid({
               <td colSpan={5} className={bodyCell}>
                 <button
                   type="button"
-                  onClick={addDate}
-                  className="flex h-10 w-full cursor-pointer items-center gap-1.5 px-3 text-left text-sm font-medium text-emerald-600 transition-colors hover:bg-emerald-50 hover:text-emerald-700"
+                  onClick={() => void addDate()}
+                  disabled={addingDate || loading}
+                  className="flex h-10 w-full cursor-pointer items-center gap-1.5 px-3 text-left text-sm font-medium text-emerald-600 transition-colors hover:bg-emerald-50 hover:text-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <Icon name="plus" className="h-4 w-4" />
-                  Add date
+                  {addingDate ? "Adding date…" : "Add date"}
                 </button>
+                {dateError ? (
+                  <p role="alert" className="px-3 pb-2 text-sm text-red-600">
+                    {dateError}
+                  </p>
+                ) : null}
               </td>
             </tr>
           </tfoot>

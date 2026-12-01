@@ -2,13 +2,16 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import ExpenseGrid, {
-  createExpenseGroup,
   type ExpenseGroup,
 } from "@/components/expenses/expense-grid";
 import CreateTabModal from "@/components/ui/create-tab-modal";
 import Icon from "@/components/ui/icon";
 import type { RunningCostDetail } from "@/components/ui/running-cost-aside";
 import { MONTHS } from "@/lib/months";
+import {
+  fetchDailyExpenses,
+  updateExpenseGroups,
+} from "@/store/expenses-slice";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { fetchMonthlyExpenses } from "@/store/monthly-expenses-slice";
 
@@ -18,11 +21,24 @@ type Tab = {
   month: number;
   year: number;
   budget: number;
-  groups: ExpenseGroup[];
 };
+
+const NO_GROUPS: ExpenseGroup[] = [];
 
 function tabId(year: number, numberOfMonth: number) {
   return `${year}-${numberOfMonth}`;
+}
+
+function ExpenseLoader({ label }: { label: string }) {
+  return (
+    <div role="status" className="flex flex-col items-center justify-center gap-3">
+      <span
+        aria-hidden="true"
+        className="h-6 w-6 animate-spin rounded-full border-2 border-emerald-200 border-t-emerald-600"
+      />
+      <span className="text-sm text-zinc-500">{label}</span>
+    </div>
+  );
 }
 
 export default function Tabs({
@@ -36,14 +52,13 @@ export default function Tabs({
     status,
     error,
   } = useAppSelector((state) => state.monthlyExpenses);
+  const { byTab: expensesByTab } = useAppSelector((state) => state.expenses);
 
   const [year] = useState(() => new Date().getFullYear());
-  const [groupsByTab, setGroupsByTab] = useState<
-    Record<string, ExpenseGroup[]>
-  >({});
   const [activeId, setActiveId] = useState<string | null>(null);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -64,26 +79,38 @@ export default function Tabs({
             month,
             year: expense.year,
             budget: expense.budgetAmount,
-            groups: groupsByTab[id] ?? [],
           };
         }),
-    [monthlyExpenses, groupsByTab],
+    [monthlyExpenses],
   );
 
   const activeTab = tabs.find((tab) => tab.id === activeId) ?? tabs[0] ?? null;
+  const activeTabExpenses = activeTab
+    ? expensesByTab[activeTab.id]
+    : undefined;
+  const activeGroups = activeTabExpenses?.groups ?? NO_GROUPS;
+  const groupsStatus = activeTabExpenses?.status ?? "idle";
+  const groupsError = activeTabExpenses?.error ?? null;
   const selectedGroup =
-    activeTab?.groups.find((group) => group.id === selectedGroupId) ?? null;
+    activeGroups.find((group) => group.id === selectedGroupId) ?? null;
 
-  // A tab's grid starts with one date group until the user edits it.
-  const fallbackGroups = useMemo(
-    () =>
-      activeTab ? [createExpenseGroup(activeTab.month, activeTab.year)] : [],
-    [activeTab],
-  );
-  const activeGroups = useMemo(
-    () => (activeTab ? (groupsByTab[activeTab.id] ?? fallbackGroups) : []),
-    [activeTab, fallbackGroups, groupsByTab],
-  );
+  const activeTabId = activeTab?.id ?? null;
+  const activeMonth = activeTab?.month ?? null;
+  const activeYear = activeTab?.year ?? null;
+
+  useEffect(() => {
+    if (activeTabId === null || activeMonth === null || activeYear === null) {
+      return;
+    }
+
+    void dispatch(
+      fetchDailyExpenses({
+        tabId: activeTabId,
+        month: activeMonth + 1,
+        year: activeYear,
+      }),
+    );
+  }, [dispatch, activeTabId, activeMonth, activeYear, reloadKey]);
 
   const runningCostDetail = useMemo<RunningCostDetail | null>(() => {
     if (!activeTab || !selectedGroup) return null;
@@ -128,12 +155,14 @@ export default function Tabs({
 
   function selectTab(tab: Tab) {
     setActiveId(tab.id);
+    setReloadKey((value) => value + 1);
   }
 
   function addTab(month: number, year: number) {
     const id = tabId(year, month + 1);
 
     setActiveId(id);
+    setReloadKey((value) => value + 1);
     dispatch(fetchMonthlyExpenses(year));
 
     requestAnimationFrame(() => {
@@ -143,7 +172,7 @@ export default function Tabs({
   }
 
   function updateGroups(tabIdToUpdate: string, groups: ExpenseGroup[]) {
-    setGroupsByTab((current) => ({ ...current, [tabIdToUpdate]: groups }));
+    dispatch(updateExpenseGroups({ tabId: tabIdToUpdate, groups }));
   }
 
   return (
@@ -217,6 +246,28 @@ export default function Tabs({
           id={`panel-${activeTab.id}`}
           aria-labelledby={`tab-${activeTab.id}`}
         >
+          {groupsStatus === "loading" ? (
+            <p role="status" className="mb-2 text-sm text-zinc-500">
+              Loading expenses…
+            </p>
+          ) : null}
+
+          {groupsStatus === "failed" ? (
+            <div
+              role="alert"
+              className="mb-2 flex items-center justify-between gap-3 border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
+            >
+              <span>{groupsError}</span>
+              <button
+                type="button"
+                onClick={() => setReloadKey((value) => value + 1)}
+                className="h-8 shrink-0 cursor-pointer border border-red-300 bg-white px-3 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100"
+              >
+                Retry
+              </button>
+            </div>
+          ) : null}
+
           <ExpenseGrid
             month={activeTab.month}
             year={activeTab.year}
@@ -224,6 +275,7 @@ export default function Tabs({
             onGroupsChange={(groups) => updateGroups(activeTab.id, groups)}
             selectedGroupId={selectedGroupId}
             onSelectDate={(group) => setSelectedGroupId(group.id)}
+            loading={groupsStatus === "loading"}
           />
         </div>
       ) : (

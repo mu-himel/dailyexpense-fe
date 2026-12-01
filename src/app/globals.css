@@ -17,3 +17,13 @@ body {
   background: #6ee7b7;
   color: #064e3b;
 }
+
+/*
+ * Native date inputs paint the focused day/month/year segment with the
+ * platform selection color, which CSS cannot override. The expense grid uses
+ * DateField (a styled trigger plus a hidden native input) instead. Keep the
+ * native picker's accent in the app's emerald palette.
+ */
+input[type="date"] {
+  accent-color: #059669;
+}

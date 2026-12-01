@@ -56,10 +56,10 @@ async function readErrorMessage(response: Response) {
   return response.statusText || `Request failed with status ${response.status}`;
 }
 
-async function request<T>(
+async function requestWithStatus<T>(
   endpoint: string,
   { method = "GET", query, body, signal }: RequestOptions = {},
-): Promise<T> {
+): Promise<{ data: T; status: number }> {
   const hasBody = body !== undefined;
 
   const response = await fetch(buildApiUrl(endpoint, query), {
@@ -80,18 +80,20 @@ async function request<T>(
     );
   }
 
+  const status = response.status;
+
   if (response.status === 204 || response.status === 205) {
-    return undefined as T;
+    return { data: undefined as T, status };
   }
 
   const responseBody = await response.text();
 
   if (responseBody.trim() === "") {
-    return undefined as T;
+    return { data: undefined as T, status };
   }
 
   try {
-    return JSON.parse(responseBody) as T;
+    return { data: JSON.parse(responseBody) as T, status };
   } catch {
     throw new ApiError(
       "The server returned an invalid JSON response.",
@@ -99,6 +101,14 @@ async function request<T>(
       response.url,
     );
   }
+}
+
+async function request<T>(
+  endpoint: string,
+  options: RequestOptions = {},
+): Promise<T> {
+  const { data } = await requestWithStatus<T>(endpoint, options);
+  return data;
 }
 
 export const api = {
@@ -113,6 +123,30 @@ export const api = {
     signal?: AbortSignal,
   ) {
     return request<T>(endpoint, { method: "POST", body, query, signal });
+  },
+
+  postWithStatus<T>(
+    endpoint: string,
+    body?: unknown,
+    query?: QueryParams,
+    signal?: AbortSignal,
+  ) {
+    // TEMP DEBUG: print the API base URL right before the request is sent.
+    console.log(
+      "[api] API_BASE_URL =",
+      API_BASE_URL,
+      "| POST",
+      buildApiUrl(endpoint, query),
+      "| body =",
+      body,
+    );
+
+    return requestWithStatus<T>(endpoint, {
+      method: "POST",
+      body,
+      query,
+      signal,
+    });
   },
 
   patch<T>(
