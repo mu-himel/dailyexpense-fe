@@ -67,20 +67,19 @@ export default function Tabs({
 
   const tabs = useMemo<Tab[]>(
     () =>
-      [...monthlyExpenses]
-        .sort((a, b) => a.numberOfMonth - b.numberOfMonth)
-        .map((expense) => {
-          const month = expense.numberOfMonth - 1;
-          const id = tabId(expense.year, expense.numberOfMonth);
+      // Keep the backend's order; do not re-sort the monthly expenses.
+      monthlyExpenses.map((expense) => {
+        const month = expense.numberOfMonth - 1;
+        const id = tabId(expense.year, expense.numberOfMonth);
 
-          return {
-            id,
-            label: `${MONTHS[month]} ${expense.year}`,
-            month,
-            year: expense.year,
-            budget: expense.budgetAmount,
-          };
-        }),
+        return {
+          id,
+          label: `${MONTHS[month]} ${expense.year}`,
+          month,
+          year: expense.year,
+          budget: expense.budgetAmount,
+        };
+      }),
     [monthlyExpenses],
   );
 
@@ -273,6 +272,12 @@ export default function Tabs({
             year={activeTab.year}
             groups={activeGroups}
             onGroupsChange={(groups) => updateGroups(activeTab.id, groups)}
+            onGroupDeleted={(deletedId) =>
+              setSelectedGroupId((current) =>
+                current === deletedId ? null : current,
+              )
+            }
+            onGroupsReload={() => setReloadKey((value) => value + 1)}
             selectedGroupId={selectedGroupId}
             onSelectDate={(group) => setSelectedGroupId(group.id)}
             loading={groupsStatus === "loading"}

@@ -23,6 +23,21 @@ const initialState: MonthlyExpensesState = {
 export const fetchMonthlyExpenses = createAsyncThunk(
   "monthlyExpenses/fetchByYear",
   async (year: number) => listMonthlyExpenses(year),
+  {
+    // React Strict Mode intentionally runs mount effects twice in development.
+    // Skip the second dispatch while a request for the same year is still in
+    // flight so the endpoint isn't called twice on the initial page load.
+    condition: (year, { getState }) => {
+      const { monthlyExpenses } = getState() as {
+        monthlyExpenses: MonthlyExpensesState;
+      };
+
+      return !(
+        monthlyExpenses.status === "loading" &&
+        monthlyExpenses.year === year
+      );
+    },
+  },
 );
 
 const monthlyExpensesSlice = createSlice({

@@ -103,12 +103,47 @@ async function requestWithStatus<T>(
   }
 }
 
-async function request<T>(
+/**
+ * Identical GET requests that overlap in time share a single network call.
+ *
+ * React Strict Mode runs mount effects twice in development, and two components
+ * can request the same data at the same time. Deduping in-flight GETs keeps
+ * those from hitting the backend more than once. Entries are removed as soon as
+ * the request settles, so later calls still fetch fresh data.
+ */
+const inFlightGets = new Map<string, Promise<unknown>>();
+
+function request<T>(
   endpoint: string,
   options: RequestOptions = {},
 ): Promise<T> {
-  const { data } = await requestWithStatus<T>(endpoint, options);
-  return data;
+  const { method = "GET", signal } = options;
+
+  // Requests with an abort signal belong to one caller, so do not share them.
+  if (method !== "GET" || signal) {
+    return requestWithStatus<T>(endpoint, options).then(({ data }) => data);
+  }
+
+  const url = buildApiUrl(endpoint, options.query);
+  const existing = inFlightGets.get(url);
+
+  if (existing) {
+    return existing as Promise<T>;
+  }
+
+  const pending = requestWithStatus<T>(endpoint, options).then(
+    ({ data }) => data,
+  );
+  inFlightGets.set(url, pending);
+
+  const clear = () => {
+    if (inFlightGets.get(url) === pending) {
+      inFlightGets.delete(url);
+    }
+  };
+  pending.then(clear, clear);
+
+  return pending;
 }
 
 export const api = {
@@ -156,5 +191,9 @@ export const api = {
     signal?: AbortSignal,
   ) {
     return request<T>(endpoint, { method: "PATCH", body, query, signal });
+  },
+
+  delete<T>(endpoint: string, query?: QueryParams, signal?: AbortSignal) {
+    return request<T>(endpoint, { method: "DELETE", query, signal });
   },
 };

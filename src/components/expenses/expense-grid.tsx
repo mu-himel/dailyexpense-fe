@@ -2,9 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import ProductCombobox from "@/components/expenses/product-combobox";
+import ConfirmDialog from "@/components/ui/confirm-dialog";
 import DateField from "@/components/ui/date-field";
 import Icon from "@/components/ui/icon";
-import { createExpense } from "@/lib/expense-service";
+import { ApiError } from "@/lib/api";
+import { createExpense, createItemCost, deleteExpense } from "@/lib/expense-service";
 import { listProducts, type Product } from "@/lib/product-service";
 
 export type ExpenseType = "Regular" | "Monthly Fixed" | "One Time Cost";
@@ -15,6 +17,13 @@ export const EXPENSE_TYPES: ExpenseType[] = [
   "One Time Cost",
 ];
 
+/** Backend enum values for the UI labels. */
+export const EXPENSE_TYPE_API: Record<ExpenseType, "REGULAR" | "FIXED" | "OTC"> = {
+  Regular: "REGULAR",
+  "Monthly Fixed": "FIXED",
+  "One Time Cost": "OTC",
+};
+
 export type ExpenseItem = {
   id: string;
   /** Selected product ID, kept for future server-side requests. */
@@ -22,9 +31,11 @@ export type ExpenseItem = {
   item: string;
   /** Classification of the expense. */
   expenseType: ExpenseType;
-  /** Numeric quantity; the product's text unit is shown with the item name. */
-  unit: number | null;
-  /** Expense amount. */
+  /** Quantity of the product. */
+  qty: number | null;
+  /** Price per unit. */
+  unitPrice: number | null;
+  /** Derived from `qty * unitPrice`; read-only in the grid. */
   amount: number | null;
 };
 
@@ -40,7 +51,8 @@ export function createExpenseItem(): ExpenseItem {
     productId: null,
     item: "",
     expenseType: "Regular",
-    unit: null,
+    qty: null,
+    unitPrice: null,
     amount: null,
   };
 }
@@ -49,6 +61,25 @@ const DAYS_PER_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 function pad(value: number) {
   return String(value).padStart(2, "0");
+}
+
+/** Converts a product/expense id to the `long`/`Long` the backend expects. */
+function toLongId(value: string | number | null | undefined) {
+  if (value === null || value === undefined || value === "") return null;
+
+  const numeric = typeof value === "number" ? value : Number(value);
+  return Number.isInteger(numeric) ? numeric : null;
+}
+
+/** Rounds to 2 decimals, matching the backend's `BigDecimal` amounts. */
+function roundAmount(value: number) {
+  return Math.round(value * 100) / 100;
+}
+
+function computeAmount(qty: number | null, unitPrice: number | null) {
+  if (qty === null || unitPrice === null) return null;
+
+  return roundAmount(qty * unitPrice);
 }
 
 function isLeapYear(year: number) {
@@ -93,11 +124,18 @@ type ExpenseGridProps = {
   onGroupsChange: (groups: ExpenseGroup[]) => void;
   selectedGroupId?: string | null;
   onSelectDate?: (group: ExpenseGroup) => void;
+  /** Called after a group was deleted on the backend and removed locally. */
+  onGroupDeleted?: (groupId: string) => void;
+  /**
+   * Re-fetches the month's groups. `POST /expense` answers `201` without a
+   * body, so this is how the grid learns the new record's id.
+   */
+  onGroupsReload?: () => void;
   /** True while the month's expense groups are being fetched. */
   loading?: boolean;
 };
 
-type EditableField = "unit" | "amount";
+type EditableField = "qty" | "unitPrice";
 
 type FocusField = "item" | "expenseType";
 
@@ -116,17 +154,27 @@ export default function ExpenseGrid({
   onGroupsChange,
   selectedGroupId = null,
   onSelectDate,
+  onGroupDeleted,
+  onGroupsReload,
   loading = false,
 }: ExpenseGridProps) {
   const itemInputRefs = useRef(new Map<string, HTMLInputElement>());
   const expenseTypeRefs = useRef(new Map<string, HTMLSelectElement>());
-  const unitInputRefs = useRef(new Map<string, HTMLInputElement>());
-  const amountInputRefs = useRef(new Map<string, HTMLInputElement>());
+  const qtyInputRefs = useRef(new Map<string, HTMLInputElement>());
+  const unitPriceInputRefs = useRef(new Map<string, HTMLInputElement>());
   const pendingFocus = useRef<{ id: string; field: FocusField } | null>(null);
   const groupsRef = useRef(groups);
   const [products, setProducts] = useState<Product[]>([]);
   const [addingDate, setAddingDate] = useState(false);
   const [dateError, setDateError] = useState<string | null>(null);
+  const [groupToDelete, setGroupToDelete] = useState<ExpenseGroup | null>(null);
+  const [deletingGroup, setDeletingGroup] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [savingItemId, setSavingItemId] = useState<string | null>(null);
+  const [itemError, setItemError] = useState<{
+    itemId: string;
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     groupsRef.current = groups;
@@ -182,9 +230,16 @@ export default function ExpenseGrid({
         group.id === groupId
           ? {
               ...group,
-              items: group.items.map((item) =>
-                item.id === itemId ? { ...item, [field]: value } : item,
-              ),
+              items: group.items.map((item) => {
+                if (item.id !== itemId) return item;
+
+                const next = { ...item, [field]: value };
+
+                return {
+                  ...next,
+                  amount: computeAmount(next.qty, next.unitPrice),
+                };
+              }),
             }
           : group,
       ),
@@ -197,6 +252,7 @@ export default function ExpenseGrid({
     product: Product,
   ) {
     pendingFocus.current = { id: itemId, field: "expenseType" };
+    setItemError((current) => (current?.itemId === itemId ? null : current));
 
     onGroupsChange(
       groups.map((group) =>
@@ -267,6 +323,54 @@ export default function ExpenseGrid({
     );
   }
 
+  /**
+   * Enter in the unit price cell saves that row to `POST /item-costs` and
+   * starts the next item row for the same date group.
+   */
+  async function saveItemAndAddRow(group: ExpenseGroup, item: ExpenseItem) {
+    if (savingItemId) return;
+
+    setItemError(null);
+
+    const dailyExpenseId = toLongId(group.id);
+    const itemId = toLongId(item.productId);
+
+    if (itemId === null) {
+      setItemError({ itemId: item.id, message: "Select Product" });
+      return;
+    }
+
+    // Rows in a group that is not saved yet stay local and skip the request.
+    if (dailyExpenseId !== null) {
+      setSavingItemId(item.id);
+
+      try {
+        await createItemCost({
+          itemId,
+          qty: item.qty ?? 0,
+          unitPrice: item.unitPrice ?? 0,
+          totalPrice: item.amount ?? 0,
+          expenseType: EXPENSE_TYPE_API[item.expenseType],
+          dailyExpenseId,
+        });
+      } catch (error) {
+        setItemError({
+          itemId: item.id,
+          message:
+            error instanceof ApiError
+              ? error.message
+              : "Could not save this item. Please try again.",
+        });
+        setSavingItemId(null);
+        return;
+      }
+
+      setSavingItemId(null);
+    }
+
+    addItem(group.id);
+  }
+
   async function addDate() {
     if (addingDate || loading) return;
 
@@ -289,15 +393,55 @@ export default function ExpenseGrid({
           ? responseDate.slice(0, 10)
           : date;
 
-      onGroupsChange([
-        ...groupsRef.current,
-        createExpenseGroup(month, year, createdDate),
-      ]);
+      if (onGroupsReload) {
+        // The create response has no id, so reload the month to pick up the
+        // saved group with its backend id (needed to delete it later).
+        onGroupsReload();
+      } else {
+        onGroupsChange([
+          ...groupsRef.current,
+          createExpenseGroup(month, year, createdDate),
+        ]);
+      }
     } catch {
       setDateError("Could not add the date. Please try again.");
     } finally {
       setAddingDate(false);
     }
+  }
+
+  function requestDeleteGroup(group: ExpenseGroup) {
+    setGroupToDelete(group);
+    setDeleteError(null);
+  }
+
+  function cancelDeleteGroup() {
+    if (deletingGroup) return;
+
+    setGroupToDelete(null);
+    setDeleteError(null);
+  }
+
+  async function confirmDeleteGroup() {
+    if (!groupToDelete || deletingGroup) return;
+
+    const groupId = groupToDelete.id;
+    setDeletingGroup(true);
+    setDeleteError(null);
+
+    try {
+      await deleteExpense(groupId);
+    } catch {
+      setDeleteError("Could not delete this expense group. Please try again.");
+      setDeletingGroup(false);
+      return;
+    }
+
+    // The backend answered 204 (no body), so update the local groups now.
+    onGroupsChange(groupsRef.current.filter((group) => group.id !== groupId));
+    onGroupDeleted?.(groupId);
+    setDeletingGroup(false);
+    setGroupToDelete(null);
   }
 
   const lastGroup = groups[groups.length - 1];
@@ -327,6 +471,25 @@ export default function ExpenseGrid({
     );
   }
 
+  function renderDeleteCell(group: ExpenseGroup, rowSpan?: number) {
+    return (
+      <td
+        rowSpan={rowSpan}
+        className={`${bodyCell} w-14 align-top`}
+      >
+        <button
+          type="button"
+          onClick={() => requestDeleteGroup(group)}
+          aria-label={`Delete expense group for ${group.date}`}
+          title="Delete this expense group"
+          className="flex h-10 w-full cursor-pointer items-center justify-center text-zinc-400 transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-red-600"
+        >
+          <Icon name="trash" className="h-4 w-4" />
+        </button>
+      </td>
+    );
+  }
+
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[880px] table-fixed border-collapse text-sm">
@@ -338,14 +501,20 @@ export default function ExpenseGrid({
             <th scope="col" className={headerCell}>
               Item
             </th>
-            <th scope="col" className={`${headerCell} w-40`}>
+            <th scope="col" className={`${headerCell} w-36`}>
               Expense Type
             </th>
-            <th scope="col" className={`${headerCell} w-32`}>
-              Unit
+            <th scope="col" className={`${headerCell} w-20`}>
+              Qty
             </th>
-            <th scope="col" className={`${headerCell} w-44`}>
+            <th scope="col" className={`${headerCell} w-28`}>
+              Unit Price
+            </th>
+            <th scope="col" className={`${headerCell} w-36`}>
               Expense Amount
+            </th>
+            <th scope="col" className={`${headerCell} w-14 text-center`}>
+              <span className="sr-only">Actions</span>
             </th>
           </tr>
         </thead>
@@ -382,6 +551,11 @@ export default function ExpenseGrid({
                     }}
                     ariaLabel={`Item, date row ${groupIndex + 1}, item ${itemIndex + 1}`}
                   />
+                  {itemError?.itemId === item.id ? (
+                    <p role="alert" className="px-3 pb-2 text-xs text-red-600">
+                      {itemError.message}
+                    </p>
+                  ) : null}
                 </td>
 
                 <td className={bodyCell}>
@@ -405,7 +579,7 @@ export default function ExpenseGrid({
                       if (event.key !== "Tab" || event.shiftKey) return;
 
                       event.preventDefault();
-                      unitInputRefs.current.get(item.id)?.focus();
+                      qtyInputRefs.current.get(item.id)?.focus();
                     }}
                     aria-label={`Expense type, date row ${groupIndex + 1}, item ${itemIndex + 1}`}
                     className={`${inputClass} cursor-pointer`}
@@ -422,21 +596,21 @@ export default function ExpenseGrid({
                   <input
                     ref={(element) => {
                       if (element) {
-                        unitInputRefs.current.set(item.id, element);
+                        qtyInputRefs.current.set(item.id, element);
                       } else {
-                        unitInputRefs.current.delete(item.id);
+                        qtyInputRefs.current.delete(item.id);
                       }
                     }}
                     type="number"
                     inputMode="decimal"
                     min="0"
-                    step="0.01"
-                    defaultValue={item.unit ?? ""}
+                    step="0.5"
+                    defaultValue={item.qty ?? ""}
                     onChange={(event) =>
                       updateItem(
                         group.id,
                         item.id,
-                        "unit",
+                        "qty",
                         event.target.value === ""
                           ? null
                           : Number(event.target.value),
@@ -446,10 +620,10 @@ export default function ExpenseGrid({
                       if (event.key !== "Tab" || event.shiftKey) return;
 
                       event.preventDefault();
-                      amountInputRefs.current.get(item.id)?.focus();
+                      unitPriceInputRefs.current.get(item.id)?.focus();
                     }}
-                    placeholder="0.00"
-                    aria-label={`Unit, date row ${groupIndex + 1}, item ${itemIndex + 1}`}
+                    placeholder="0"
+                    aria-label={`Quantity, date row ${groupIndex + 1}, item ${itemIndex + 1}`}
                     className={`${inputClass} text-right`}
                   />
                 </td>
@@ -458,31 +632,50 @@ export default function ExpenseGrid({
                   <input
                     ref={(element) => {
                       if (element) {
-                        amountInputRefs.current.set(item.id, element);
+                        unitPriceInputRefs.current.set(item.id, element);
                       } else {
-                        amountInputRefs.current.delete(item.id);
+                        unitPriceInputRefs.current.delete(item.id);
                       }
                     }}
                     type="number"
                     inputMode="decimal"
                     min="0"
-                    step="0.01"
-                    defaultValue={item.amount ?? ""}
+                    step="0.5"
+                    defaultValue={item.unitPrice ?? ""}
                     onChange={(event) =>
                       updateItem(
                         group.id,
                         item.id,
-                        "amount",
+                        "unitPrice",
                         event.target.value === ""
                           ? null
                           : Number(event.target.value),
                       )
                     }
+                    onKeyDown={(event) => {
+                      if (event.key !== "Enter" || event.nativeEvent.isComposing) {
+                        return;
+                      }
+
+                      event.preventDefault();
+                      void saveItemAndAddRow(group, item);
+                    }}
                     placeholder="0.00"
-                    aria-label={`Expense amount, date row ${groupIndex + 1}, item ${itemIndex + 1}`}
+                    aria-label={`Unit price, date row ${groupIndex + 1}, item ${itemIndex + 1}`}
                     className={`${inputClass} text-right`}
                   />
                 </td>
+
+                <td className={bodyCell}>
+                  {/* Auto-calculated from qty × unit price; not editable. */}
+                  <div className="flex h-10 items-center justify-end px-3 text-sm tabular-nums text-zinc-700">
+                    {item.amount === null ? "" : item.amount.toFixed(2)}
+                  </div>
+                </td>
+
+                {itemIndex === 0
+                  ? renderDeleteCell(group, group.items.length)
+                  : null}
               </tr>
             ))}
 
@@ -492,7 +685,7 @@ export default function ExpenseGrid({
               ) : (
                 <td className={bodyCell} />
               )}
-              <td colSpan={4} className={bodyCell}>
+              <td colSpan={5} className={bodyCell}>
                 <button
                   type="button"
                   onClick={() => addItem(group.id)}
@@ -501,7 +694,17 @@ export default function ExpenseGrid({
                   <Icon name="plus" className="h-4 w-4" />
                   Add item
                 </button>
+                {group.items.some((item) => item.id === savingItemId) ? (
+                  <p role="status" className="px-3 pb-2 text-xs text-zinc-500">
+                    Saving item…
+                  </p>
+                ) : null}
               </td>
+              {group.items.length === 0 ? (
+                renderDeleteCell(group, 1)
+              ) : (
+                <td className={bodyCell} />
+              )}
             </tr>
           </tbody>
         ))}
@@ -509,7 +712,7 @@ export default function ExpenseGrid({
         {canAddDate ? (
           <tfoot>
             <tr>
-              <td colSpan={5} className={bodyCell}>
+              <td colSpan={7} className={bodyCell}>
                 <button
                   type="button"
                   onClick={() => void addDate()}
@@ -529,6 +732,19 @@ export default function ExpenseGrid({
           </tfoot>
         ) : null}
       </table>
+
+      {groupToDelete ? (
+        <ConfirmDialog
+          title="Delete this expense group?"
+          description={`The expenses saved for ${groupToDelete.date} will be deleted permanently. This cannot be undone.`}
+          confirmLabel="Delete"
+          confirmingLabel="Deleting…"
+          isConfirming={deletingGroup}
+          error={deleteError}
+          onCancel={cancelDeleteGroup}
+          onConfirm={() => void confirmDeleteGroup()}
+        />
+      ) : null}
     </div>
   );
 }

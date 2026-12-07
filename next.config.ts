@@ -13,7 +13,14 @@ const apiBaseUrl = (process.env.API_BASE_URL ?? defaultApiBaseUrl).replace(
 
 const nextConfig: NextConfig = {
   /* config options here */
-  ...(isDev ? {} : { output: "export" }),
+  // In development the API is proxied through Next. Without this, the
+  // `trailingSlash` redirect below turns every `/api/v1/...` request into a
+  // 308 redirect (e.g. `/monthly-expenses` -> `/monthly-expenses/`), so each
+  // call goes over the wire twice. Production is a static export, so the
+  // Next server never handles API requests there.
+  ...(isDev
+    ? { skipTrailingSlashRedirect: true }
+    : { output: "export" }),
   images: { unoptimized: true },
   trailingSlash: true,
   turbopack: {

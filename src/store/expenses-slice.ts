@@ -29,11 +29,12 @@ function toExpenseGroup(record: DailyExpense): ExpenseGroup {
     date: record.currentDate.slice(0, 10),
     items: (record.itemCostList ?? []).map((cost) => ({
       id: String(cost.id),
-      productId: null,
+      productId: cost.item?.id ?? null,
       item: cost.item?.name ?? "",
       // The backend does not classify items yet, so default to Regular.
       expenseType: "Regular",
-      unit: cost.qty ?? null,
+      qty: cost.qty ?? null,
+      unitPrice: cost.unitPrice ?? null,
       amount: cost.totalPrice ?? null,
     })),
   };
@@ -43,6 +44,15 @@ export const fetchDailyExpenses = createAsyncThunk(
   "expenses/fetchByMonth",
   async ({ month, year }: { tabId: string; month: number; year: number }) =>
     listExpenses(month, year),
+  {
+    // React Strict Mode runs mount effects twice in development. Skip the
+    // duplicate dispatch while this tab's request is already in flight.
+    condition: ({ tabId }, { getState }) => {
+      const { expenses } = getState() as { expenses: ExpensesState };
+
+      return expenses.byTab[tabId]?.status !== "loading";
+    },
+  },
 );
 
 const expensesSlice = createSlice({

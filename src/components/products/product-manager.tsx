@@ -12,6 +12,11 @@ import {
 
 const PAGE_SIZE = 10;
 
+/** Server-side search returns up to this many matches in one page. */
+const SEARCH_PAGE_SIZE = 100;
+
+const SEARCH_DEBOUNCE_MS = 300;
+
 const inputClass =
   "h-10 w-full rounded-lg border border-zinc-300 bg-white px-3 text-sm outline-none transition-colors placeholder:text-zinc-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20";
 
@@ -61,6 +66,9 @@ function IconButton({
 export default function ProductManager() {
   const [result, setResult] = useState<ProductPage | null>(null);
   const [page, setPage] = useState(0);
+  const [query, setQuery] = useState("");
+  /** Debounced search term sent to the server; empty means "list all". */
+  const [search, setSearch] = useState("");
   const [name, setName] = useState("");
   const [unit, setUnit] = useState("");
   const [loading, setLoading] = useState(true);
@@ -72,9 +80,28 @@ export default function ProductManager() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    const trimmed = query.trim();
+    if (trimmed === search) return;
+
+    // Debounce so typing does not hit the backend on every key. Both the reset
+    // to the first page and the search itself happen when the timer fires, so a
+    // term that is typed and erased within the debounce window costs nothing.
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      setPage(0);
+      setSearch(trimmed);
+    }, SEARCH_DEBOUNCE_MS);
+
+    return () => window.clearTimeout(timer);
+  }, [query, search]);
+
+  useEffect(() => {
     let cancelled = false;
 
-    listProducts(page, PAGE_SIZE)
+    const requestPage = search ? 0 : page;
+    const requestSize = search ? SEARCH_PAGE_SIZE : PAGE_SIZE;
+
+    listProducts(requestPage, requestSize, search || undefined)
       .then((data) => {
         if (!cancelled) {
           setResult(data);
@@ -92,7 +119,7 @@ export default function ProductManager() {
     return () => {
       cancelled = true;
     };
-  }, [page]);
+  }, [page, search]);
 
   function goToPage(nextPage: number) {
     if (nextPage === page) return;
@@ -121,8 +148,12 @@ export default function ProductManager() {
       setUnit("");
       setLoading(true);
 
-      if (page === 0) {
-        const data = await listProducts(0, PAGE_SIZE);
+      if (search || page === 0) {
+        const data = await listProducts(
+          0,
+          search ? SEARCH_PAGE_SIZE : PAGE_SIZE,
+          search || undefined,
+        );
         setResult(data);
         setLoading(false);
       } else {
@@ -198,9 +229,11 @@ export default function ProductManager() {
     }
   }
 
-  const firstItem = result && result.total > 0 ? result.page * PAGE_SIZE + 1 : 0;
+  const pageSize = result?.pageSize || (search ? SEARCH_PAGE_SIZE : PAGE_SIZE);
+  const firstItem =
+    result && result.total > 0 ? result.page * pageSize + 1 : 0;
   const lastItem = result
-    ? Math.min((result.page + 1) * PAGE_SIZE, result.total)
+    ? Math.min((result.page + 1) * pageSize, result.total)
     : 0;
 
   return (
@@ -259,11 +292,41 @@ export default function ProductManager() {
       </form>
 
       <section className="overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm">
-        <div className="flex items-baseline justify-between border-b border-zinc-200 px-5 py-4">
-          <h2 className="font-semibold">Product list</h2>
-          <span className="text-sm text-zinc-500">
-            {result?.total ?? 0} products
-          </span>
+        <div className="border-b border-zinc-200 px-5 py-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-baseline gap-3">
+              <h2 className="font-semibold">Product list</h2>
+              <span className="text-sm text-zinc-500">
+                {result?.total ?? 0} products
+              </span>
+            </div>
+
+            <div className="relative w-full sm:max-w-xs">
+              <Icon
+                name="search"
+                className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-400"
+              />
+              <input
+                type="text"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search products by name"
+                aria-label="Search products by name"
+                maxLength={80}
+                className="h-10 w-full rounded-lg border border-zinc-300 bg-white pr-9 pl-9 text-sm outline-none transition-colors placeholder:text-zinc-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+              />
+              {query ? (
+                <button
+                  type="button"
+                  onClick={() => setQuery("")}
+                  aria-label="Clear search"
+                  className="absolute top-1/2 right-2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-900"
+                >
+                  <Icon name="close" className="h-3.5 w-3.5" />
+                </button>
+              ) : null}
+            </div>
+          </div>
         </div>
 
         <div className="overflow-x-auto">
@@ -313,7 +376,9 @@ export default function ProductManager() {
                     colSpan={4}
                     className="px-4 py-12 text-center text-sm text-zinc-500"
                   >
-                    No products yet. Add your first product above.
+                    {search
+                      ? `No products match “${search}”.`
+                      : "No products yet. Add your first product above."}
                   </td>
                 </tr>
               ) : (
@@ -327,7 +392,7 @@ export default function ProductManager() {
                       className="group transition-colors hover:bg-zinc-50"
                     >
                       <td className="px-4 py-3 font-mono text-xs text-zinc-500">
-                        {result.page * PAGE_SIZE + index + 1}
+                        {result.page * pageSize + index + 1}
                       </td>
 
                       {isEditing ? (
@@ -421,13 +486,13 @@ export default function ProductManager() {
             <button
               type="button"
               onClick={() => goToPage(page - 1)}
-              disabled={loading || page <= 0}
+              disabled={loading || Boolean(search) || page <= 0}
               className="h-9 cursor-pointer rounded-lg border border-zinc-300 px-3 text-sm font-medium text-zinc-600 transition-colors hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50"
             >
               Previous
             </button>
 
-            {result
+            {result && !search
               ? Array.from({ length: result.totalPages }, (_, index) => {
                   const pageNumber = index;
 
@@ -455,7 +520,12 @@ export default function ProductManager() {
             <button
               type="button"
               onClick={() => goToPage(page + 1)}
-              disabled={loading || !result || page >= result.totalPages - 1}
+              disabled={
+                loading ||
+                Boolean(search) ||
+                !result ||
+                page >= result.totalPages - 1
+              }
               className="h-9 cursor-pointer rounded-lg border border-zinc-300 px-3 text-sm font-medium text-zinc-600 transition-colors hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50"
             >
               Next

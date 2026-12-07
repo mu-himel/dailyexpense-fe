@@ -3,7 +3,7 @@ import { api } from "@/lib/api";
 export type ExpenseItemCost = {
   id: string | number;
   /** Product snapshot returned by the backend. */
-  item: { name: string; unit: string } | null;
+  item: { id?: string | number; name: string; unit: string } | null;
   qty: number | null;
   unitPrice: number | null;
   totalPrice: number | null;
@@ -48,6 +48,44 @@ export async function listExpenses(
   );
 
   return Array.isArray(response) ? response : (response.dailyExpenseList ?? []);
+}
+
+/**
+ * Deletes a daily expense group.
+ *
+ * The backend responds with `204 No Content`, so there is no body to parse.
+ */
+export async function deleteExpense(id: string): Promise<void> {
+  await api.delete<void>(`/expense/${encodeURIComponent(id)}`);
+}
+
+export type ItemCostExpenseType = "REGULAR" | "FIXED" | "OTC";
+
+export type ItemCost = {
+  /** Product id (`long` on the backend). */
+  itemId: number;
+  /** Quantity (`double` on the backend). */
+  qty: number;
+  /** Price per unit (`BigDecimal` on the backend). */
+  unitPrice: number;
+  /** Row total, `qty * unitPrice` (`BigDecimal` on the backend). */
+  totalPrice: number;
+  /** Classification (`REGULAR | FIXED | OTC` enum on the backend). */
+  expenseType: ItemCostExpenseType;
+  /** Daily expense record id (`Long` on the backend). */
+  dailyExpenseId: number;
+};
+
+/** Persists one item row of a daily expense group. */
+export async function createItemCost(input: ItemCost): Promise<void> {
+  await api.post<unknown>("/item-costs", {
+    itemId: input.itemId,
+    qty: input.qty,
+    unitPrice: input.unitPrice,
+    totalPrice: input.totalPrice,
+    expenseType: input.expenseType,
+    dailyExpenseId: input.dailyExpenseId,
+  });
 }
 
 export async function createExpense(
