@@ -1,5 +1,5 @@
 import { createAsyncThunk, createSlice, type PayloadAction } from "@reduxjs/toolkit";
-import type { ExpenseGroup } from "@/components/expenses/expense-grid";
+import type { ExpenseGroup, ExpenseType } from "@/components/expenses/expense-grid";
 import { listExpenses, type DailyExpense } from "@/lib/expense-service";
 
 export type TabExpensesStatus = "idle" | "loading" | "succeeded" | "failed";
@@ -22,6 +22,16 @@ function emptyTab(): TabExpenses {
   return { groups: [], status: "idle", error: null };
 }
 
+/** Maps the backend's expense type enum to the grid's labels. */
+const EXPENSE_TYPE_LABELS: Record<
+  "REGULAR" | "FIXED" | "OTC",
+  ExpenseType
+> = {
+  REGULAR: "Regular",
+  FIXED: "Monthly Fixed",
+  OTC: "One Time Cost",
+};
+
 /** Converts an API daily expense record into the editable grid group shape. */
 function toExpenseGroup(record: DailyExpense): ExpenseGroup {
   return {
@@ -31,8 +41,10 @@ function toExpenseGroup(record: DailyExpense): ExpenseGroup {
       id: String(cost.id),
       productId: cost.item?.id ?? null,
       item: cost.item?.name ?? "",
-      // The backend does not classify items yet, so default to Regular.
-      expenseType: "Regular",
+      unit: cost.item?.unit ?? "",
+      expenseType: cost.expenseType
+        ? EXPENSE_TYPE_LABELS[cost.expenseType]
+        : "Regular",
       qty: cost.qty ?? null,
       unitPrice: cost.unitPrice ?? null,
       amount: cost.totalPrice ?? null,

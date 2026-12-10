@@ -39,21 +39,51 @@ export function buildApiUrl(endpoint: string, query?: QueryParams) {
   return queryString ? `${base}/${path}?${queryString}` : `${base}/${path}`;
 }
 
-async function readErrorMessage(response: Response) {
-  try {
-    const payload: unknown = await response.json();
+const ERROR_MESSAGE_KEYS = ["message", "detail", "error", "title"] as const;
 
-    if (typeof payload === "string") return payload;
-
-    if (payload && typeof payload === "object" && "message" in payload) {
-      const message = (payload as { message?: unknown }).message;
-      if (typeof message === "string") return message;
-    }
-  } catch {
-    // The error body was not JSON; fall back to the status text.
+function extractErrorMessage(payload: unknown): string | null {
+  if (typeof payload === "string") {
+    return payload.trim() || null;
   }
 
-  return response.statusText || `Request failed with status ${response.status}`;
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return null;
+  }
+
+  const record = payload as Record<string, unknown>;
+
+  for (const key of ERROR_MESSAGE_KEYS) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim()) {
+      return value.trim();
+    }
+  }
+
+  return null;
+}
+
+async function readErrorMessage(response: Response) {
+  const fallback =
+    response.statusText || `Request failed with status ${response.status}`;
+
+  let raw: string;
+
+  try {
+    raw = await response.text();
+  } catch {
+    return fallback;
+  }
+
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+
+  try {
+    const message = extractErrorMessage(JSON.parse(trimmed));
+    return message ?? fallback;
+  } catch {
+    // The error body was not JSON; the body text itself is the message.
+    return trimmed;
+  }
 }
 
 async function requestWithStatus<T>(
@@ -182,6 +212,15 @@ export const api = {
       query,
       signal,
     });
+  },
+
+  put<T>(
+    endpoint: string,
+    body?: unknown,
+    query?: QueryParams,
+    signal?: AbortSignal,
+  ) {
+    return request<T>(endpoint, { method: "PUT", body, query, signal });
   },
 
   patch<T>(

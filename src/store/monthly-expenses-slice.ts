@@ -1,6 +1,7 @@
 import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
 import {
   listMonthlyExpenses,
+  updateMonthlyBudget,
   type MonthlyExpenseRecord,
 } from "@/lib/monthly-expense-service";
 
@@ -40,6 +41,18 @@ export const fetchMonthlyExpenses = createAsyncThunk(
   },
 );
 
+export const saveMonthlyBudget = createAsyncThunk(
+  "monthlyExpenses/saveBudget",
+  async (input: {
+    numberOfMonth: number;
+    year: number;
+    budgetAmount: number;
+  }) => {
+    await updateMonthlyBudget(input);
+    return input;
+  },
+);
+
 const monthlyExpensesSlice = createSlice({
   name: "monthlyExpenses",
   initialState,
@@ -64,6 +77,15 @@ const monthlyExpensesSlice = createSlice({
         state.status = "failed";
         state.error =
           action.error.message ?? "Could not load monthly expenses.";
+      })
+      .addCase(saveMonthlyBudget.fulfilled, (state, action) => {
+        const { numberOfMonth, year, budgetAmount } = action.payload;
+
+        state.items = state.items.map((item) =>
+          item.numberOfMonth === numberOfMonth && item.year === year
+            ? { ...item, budgetAmount }
+            : item,
+        );
       });
   },
 });

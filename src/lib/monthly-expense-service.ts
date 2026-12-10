@@ -28,3 +28,21 @@ export async function createMonthlyExpense(
     budgetAmount: input.budgetAmount,
   });
 }
+
+/**
+ * Persists the budget for one month.
+ *
+ * TODO: the backend path, method, and body field names for budget updates are
+ * still pending. Point this at the confirmed endpoint once it is provided.
+ */
+export async function updateMonthlyBudget(input: {
+  numberOfMonth: number;
+  year: number;
+  budgetAmount: number;
+}): Promise<void> {
+  await api.patch<unknown>("/monthly-expenses", {
+    month: input.numberOfMonth,
+    year: input.year,
+    budgetAmount: input.budgetAmount,
+  });
+}

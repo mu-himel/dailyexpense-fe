@@ -4,6 +4,8 @@ export type ExpenseItemCost = {
   id: string | number;
   /** Product snapshot returned by the backend. */
   item: { id?: string | number; name: string; unit: string } | null;
+  /** Classification stored by the backend. */
+  expenseType?: ItemCostExpenseType;
   qty: number | null;
   unitPrice: number | null;
   totalPrice: number | null;
@@ -76,15 +78,30 @@ export type ItemCost = {
   dailyExpenseId: number;
 };
 
-/** Persists one item row of a daily expense group. */
-export async function createItemCost(input: ItemCost): Promise<void> {
-  await api.post<unknown>("/item-costs", {
+/** Shared body for creating and updating one item row. */
+function itemCostBody(input: ItemCost) {
+  return {
     itemId: input.itemId,
     qty: input.qty,
     unitPrice: input.unitPrice,
     totalPrice: input.totalPrice,
     expenseType: input.expenseType,
     dailyExpenseId: input.dailyExpenseId,
+  };
+}
+
+/** Persists one item row of a daily expense group. */
+export async function createItemCost(input: ItemCost): Promise<void> {
+  await api.post<unknown>("/item-costs", itemCostBody(input));
+}
+
+/** Updates an existing item row; the persisted id is sent in the body. */
+export async function updateItemCost(
+  input: ItemCost & { id: number },
+): Promise<void> {
+  await api.put<unknown>("/item-costs", {
+    id: input.id,
+    ...itemCostBody(input),
   });
 }
 

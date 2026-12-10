@@ -8,6 +8,7 @@ import CreateTabModal from "@/components/ui/create-tab-modal";
 import Icon from "@/components/ui/icon";
 import type { RunningCostDetail } from "@/components/ui/running-cost-aside";
 import { MONTHS } from "@/lib/months";
+import { listProducts, type Product } from "@/lib/product-service";
 import {
   fetchDailyExpenses,
   updateExpenseGroups,
@@ -21,6 +22,16 @@ type Tab = {
   month: number;
   year: number;
   budget: number;
+};
+
+/** Summary of the open tab, reported to the page for the budget editor. */
+export type ActiveTabInfo = {
+  tabId: string;
+  label: string;
+  /** 1-based month, matching `MonthlyExpenseRecord.numberOfMonth`. */
+  numberOfMonth: number;
+  year: number;
+  budgetAmount: number;
 };
 
 const NO_GROUPS: ExpenseGroup[] = [];
@@ -43,8 +54,10 @@ function ExpenseLoader({ label }: { label: string }) {
 
 export default function Tabs({
   onRunningCostChange,
+  onActiveTabChange,
 }: {
   onRunningCostChange: (detail: RunningCostDetail | null) => void;
+  onActiveTabChange: (tab: ActiveTabInfo | null) => void;
 }) {
   const dispatch = useAppDispatch();
   const {
@@ -56,6 +69,7 @@ export default function Tabs({
 
   const [year] = useState(() => new Date().getFullYear());
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [products, setProducts] = useState<Product[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -111,12 +125,53 @@ export default function Tabs({
     );
   }, [dispatch, activeTabId, activeMonth, activeYear, reloadKey]);
 
-  const runningCostDetail = useMemo<RunningCostDetail | null>(() => {
-    if (!activeTab || !selectedGroup) return null;
+  useEffect(() => {
+    if (activeTabId === null) return;
 
-    const groupsUpToDate = activeGroups.filter(
-      (group) => group.date <= selectedGroup.date,
-    );
+    let cancelled = false;
+
+    // Products are only needed by the grid, so they are (re)loaded with the tab
+    // that opens it instead of unconditionally when the page loads.
+    // `api.get` dedupes the Strict Mode re-run.
+    listProducts(0, 1000)
+      .then((data) => {
+        if (!cancelled) setProducts(data.items);
+      })
+      .catch(() => {
+        if (!cancelled) setProducts([]);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTabId]);
+
+  const activeTabInfo = useMemo<ActiveTabInfo | null>(
+    () =>
+      activeTab
+        ? {
+            tabId: activeTab.id,
+            label: activeTab.label,
+            numberOfMonth: activeTab.month + 1,
+            year: activeTab.year,
+            budgetAmount: activeTab.budget,
+          }
+        : null,
+    [activeTab],
+  );
+
+  useEffect(() => {
+    onActiveTabChange(activeTabInfo);
+  }, [onActiveTabChange, activeTabInfo]);
+
+  const runningCostDetail = useMemo<RunningCostDetail | null>(() => {
+    if (!activeTab) return null;
+
+    // On tab select the whole month is shown; picking a date narrows the
+    // totals to that date (inclusive).
+    const groupsUpToDate = selectedGroup
+      ? activeGroups.filter((group) => group.date <= selectedGroup.date)
+      : activeGroups;
 
     let runningCost = 0;
     let totalExtraCost = 0;
@@ -134,7 +189,7 @@ export default function Tabs({
     }
 
     return {
-      date: selectedGroup.date,
+      date: selectedGroup?.date ?? null,
       runningCost,
       totalExtraCost,
       cashInHand: activeTab.budget - runningCost,
@@ -153,6 +208,9 @@ export default function Tabs({
   }
 
   function selectTab(tab: Tab) {
+    // A date picked in the previous tab must not filter the new tab's totals.
+    if (tab.id !== activeTab?.id) setSelectedGroupId(null);
+
     setActiveId(tab.id);
     setReloadKey((value) => value + 1);
   }
@@ -270,6 +328,7 @@ export default function Tabs({
           <ExpenseGrid
             month={activeTab.month}
             year={activeTab.year}
+            products={products}
             groups={activeGroups}
             onGroupsChange={(groups) => updateGroups(activeTab.id, groups)}
             onGroupDeleted={(deletedId) =>

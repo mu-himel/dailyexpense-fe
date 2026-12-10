@@ -6,11 +6,20 @@ import type { Product } from "@/lib/product-service";
 
 const MAX_SUGGESTIONS = 8;
 
+type ProductComboboxTone = "default" | "info" | "danger";
+
+const TONE_CLASSES: Record<ProductComboboxTone, string> = {
+  default: "text-zinc-900",
+  info: "font-bold text-blue-600",
+  danger: "font-bold text-red-600",
+};
+
 type ProductComboboxProps = {
   products: Product[];
-  productId: string | number | null;
   value: string;
   unitLabel: string;
+  /** Colors the item name by its expense type (e.g. fixed vs one-time). */
+  tone?: ProductComboboxTone;
   onSelect: (product: Product) => void;
   onTextChange: (value: string) => void;
   onInputRef?: (element: HTMLInputElement | null) => void;
@@ -19,9 +28,9 @@ type ProductComboboxProps = {
 
 export default function ProductCombobox({
   products,
-  productId,
   value,
   unitLabel,
+  tone = "default",
   onSelect,
   onTextChange,
   onInputRef,
@@ -40,11 +49,7 @@ export default function ProductCombobox({
     width: number;
   } | null>(null);
 
-  const selectedLabel = productId
-    ? unitLabel
-      ? `${value} (${unitLabel})`
-      : value
-    : value;
+  const selectedLabel = unitLabel ? `${value} (${unitLabel})` : value;
 
   const displayValue = isFocused ? query : selectedLabel;
 
@@ -164,7 +169,7 @@ export default function ProductCombobox({
         }}
         onKeyDown={handleKeyDown}
         placeholder="Search product"
-        className="h-10 w-full bg-transparent px-3 pr-8 text-sm text-zinc-900 outline-none transition-colors placeholder:text-zinc-400 focus:bg-emerald-50"
+        className={`h-10 w-full bg-transparent px-3 pr-8 text-sm outline-none transition-colors placeholder:text-zinc-400 focus:bg-emerald-50 ${TONE_CLASSES[tone]}`}
       />
 
       <Icon

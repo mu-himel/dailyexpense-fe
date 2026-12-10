@@ -1,7 +1,8 @@
 import { formatCurrency, formatDate } from "@/lib/format";
 
 export type RunningCostDetail = {
-  date: string;
+  /** Selected date, or `null` when the whole month is shown. */
+  date: string | null;
   /** Total of all expense amounts from the start of the month through `date`. */
   runningCost: number;
   /** Total of non-Regular expense amounts through `date`. */
@@ -23,7 +24,7 @@ export default function RunningCostAside({ detail }: RunningCostAsideProps) {
     <aside
       aria-label="Running cost details"
       aria-live="polite"
-      className="w-full shrink-0 border border-zinc-200 bg-white p-5 shadow-sm xl:sticky xl:top-24 xl:w-72"
+      className="w-full border border-zinc-200 bg-white p-5 shadow-sm"
     >
       <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-900">
         Running cost
@@ -32,7 +33,7 @@ export default function RunningCostAside({ detail }: RunningCostAsideProps) {
       {detail ? (
         <div className="mt-3 text-sm">
           <p className="font-mono text-xs text-zinc-500">
-            {formatDate(detail.date)}
+            {detail.date ? formatDate(detail.date) : "Whole month"}
           </p>
 
           <dl className="mt-3 space-y-2">
@@ -44,7 +45,7 @@ export default function RunningCostAside({ detail }: RunningCostAsideProps) {
             </div>
             <div className="flex items-baseline justify-between gap-3">
               <dt className="text-zinc-600">Total Extra Cost</dt>
-              <dd className="text-zinc-900">
+              <dd className="text-red-600">
                 <Amount value={detail.totalExtraCost} />
               </dd>
             </div>
@@ -69,7 +70,7 @@ export default function RunningCostAside({ detail }: RunningCostAsideProps) {
         </div>
       ) : (
         <p className="mt-2 text-sm text-zinc-500">
-          Select a date to get Detail about running cost
+          Select a tab to see running cost details
         </p>
       )}
     </aside>

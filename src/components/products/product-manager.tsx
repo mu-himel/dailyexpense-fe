@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import Icon from "@/components/ui/icon";
+import { ApiError } from "@/lib/api";
 import {
   createProduct,
   listProducts,
@@ -159,8 +160,12 @@ export default function ProductManager() {
       } else {
         setPage(0);
       }
-    } catch {
-      setError("Could not add the product. Please try again.");
+    } catch (error) {
+      setError(
+        error instanceof ApiError
+          ? error.message
+          : "Could not add the product. Please try again.",
+      );
       setLoading(false);
     } finally {
       setSaving(false);
@@ -209,8 +214,12 @@ export default function ProductManager() {
           : current,
       );
       cancelEditing();
-    } catch {
-      setError("Could not update the product. Please try again.");
+    } catch (error) {
+      setError(
+        error instanceof ApiError
+          ? error.message
+          : "Could not update the product. Please try again.",
+      );
     } finally {
       setSavingId(null);
     }

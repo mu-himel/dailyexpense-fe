@@ -6,8 +6,8 @@ import ConfirmDialog from "@/components/ui/confirm-dialog";
 import DateField from "@/components/ui/date-field";
 import Icon from "@/components/ui/icon";
 import { ApiError } from "@/lib/api";
-import { createExpense, createItemCost, deleteExpense } from "@/lib/expense-service";
-import { listProducts, type Product } from "@/lib/product-service";
+import { createExpense, createItemCost, deleteExpense, updateItemCost } from "@/lib/expense-service";
+import type { Product } from "@/lib/product-service";
 
 export type ExpenseType = "Regular" | "Monthly Fixed" | "One Time Cost";
 
@@ -29,6 +29,8 @@ export type ExpenseItem = {
   /** Selected product ID, kept for future server-side requests. */
   productId: string | number | null;
   item: string;
+  /** Product unit (e.g. "kg") shown next to the item name. */
+  unit: string;
   /** Classification of the expense. */
   expenseType: ExpenseType;
   /** Quantity of the product. */
@@ -50,6 +52,7 @@ export function createExpenseItem(): ExpenseItem {
     id: crypto.randomUUID(),
     productId: null,
     item: "",
+    unit: "",
     expenseType: "Regular",
     qty: null,
     unitPrice: null,
@@ -71,6 +74,30 @@ function toLongId(value: string | number | null | undefined) {
   return Number.isInteger(numeric) ? numeric : null;
 }
 
+/**
+ * The expense API only snapshots the product's name and unit, so reloaded rows
+ * have no product id. Match the snapshot back to a product to recover the id
+ * needed when saving the row again.
+ */
+function findProductForItem(products: Product[], name: string, unit: string) {
+  const normalizedName = name.trim().toLowerCase();
+  if (!normalizedName) return null;
+
+  const nameMatches = products.filter(
+    (product) => (product.name ?? "").trim().toLowerCase() === normalizedName,
+  );
+
+  if (nameMatches.length <= 1) return nameMatches[0] ?? null;
+
+  // Same name exists more than once; prefer the one with the same unit.
+  const normalizedUnit = unit.trim().toLowerCase();
+  return (
+    nameMatches.find(
+      (product) => (product.unit ?? "").trim().toLowerCase() === normalizedUnit,
+    ) ?? nameMatches[0]
+  );
+}
+
 /** Rounds to 2 decimals, matching the backend's `BigDecimal` amounts. */
 function roundAmount(value: number) {
   return Math.round(value * 100) / 100;
@@ -80,6 +107,11 @@ function computeAmount(qty: number | null, unitPrice: number | null) {
   if (qty === null || unitPrice === null) return null;
 
   return roundAmount(qty * unitPrice);
+}
+
+/** Sums the group's item amounts for the row total. */
+function groupTotal(items: ExpenseItem[]) {
+  return items.reduce((sum, item) => sum + (item.amount ?? 0), 0);
 }
 
 function isLeapYear(year: number) {
@@ -120,6 +152,8 @@ export function createExpenseGroup(
 type ExpenseGridProps = {
   month: number;
   year: number;
+  /** Products for the item combobox; loaded by the tab that hosts this grid. */
+  products: Product[];
   groups: ExpenseGroup[];
   onGroupsChange: (groups: ExpenseGroup[]) => void;
   selectedGroupId?: string | null;
@@ -140,16 +174,17 @@ type EditableField = "qty" | "unitPrice";
 type FocusField = "item" | "expenseType";
 
 const headerCell =
-  "border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-zinc-50";
+  "sticky top-0 z-10 border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-zinc-50";
 
 const bodyCell = "border border-zinc-200 p-0";
 
 const inputClass =
-  "h-10 w-full bg-transparent px-3 text-sm text-zinc-900 outline-none transition-colors placeholder:text-zinc-400 focus:bg-emerald-50";
+  "h-10 w-full bg-transparent px-3 text-sm outline-none transition-colors placeholder:text-zinc-400 focus:bg-emerald-50";
 
 export default function ExpenseGrid({
   month,
   year,
+  products,
   groups,
   onGroupsChange,
   selectedGroupId = null,
@@ -163,8 +198,10 @@ export default function ExpenseGrid({
   const qtyInputRefs = useRef(new Map<string, HTMLInputElement>());
   const unitPriceInputRefs = useRef(new Map<string, HTMLInputElement>());
   const pendingFocus = useRef<{ id: string; field: FocusField } | null>(null);
+  /** Group whose next blank row is appended once the month reload lands. */
+  const addRowAfterReload = useRef<string | null>(null);
   const groupsRef = useRef(groups);
-  const [products, setProducts] = useState<Product[]>([]);
+  const onGroupsChangeRef = useRef(onGroupsChange);
   const [addingDate, setAddingDate] = useState(false);
   const [dateError, setDateError] = useState<string | null>(null);
   const [groupToDelete, setGroupToDelete] = useState<ExpenseGroup | null>(null);
@@ -181,20 +218,8 @@ export default function ExpenseGrid({
   }, [groups]);
 
   useEffect(() => {
-    let cancelled = false;
-
-    listProducts(0, 1000)
-      .then((data) => {
-        if (!cancelled) setProducts(data.items);
-      })
-      .catch(() => {
-        if (!cancelled) setProducts([]);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    onGroupsChangeRef.current = onGroupsChange;
+  }, [onGroupsChange]);
 
   useEffect(() => {
     const pending = pendingFocus.current;
@@ -209,6 +234,30 @@ export default function ExpenseGrid({
 
     element.focus();
     pendingFocus.current = null;
+  }, [groups]);
+
+  useEffect(() => {
+    const groupId = addRowAfterReload.current;
+    if (!groupId) return;
+
+    // The month reload replaces the local groups. Wait until the refreshed
+    // data contains the group, then start the next item row on top of it.
+    // Only `groups` is a dependency on purpose: parent re-renders (such as the
+    // reload being scheduled) must not append the row before the data lands.
+    addRowAfterReload.current = null;
+
+    if (!groups.some((group) => group.id === groupId)) return;
+
+    const newItem = createExpenseItem();
+    pendingFocus.current = { id: newItem.id, field: "item" };
+
+    onGroupsChangeRef.current(
+      groups.map((group) =>
+        group.id === groupId
+          ? { ...group, items: [...group.items, newItem] }
+          : group,
+      ),
+    );
   }, [groups]);
 
   function updateDate(groupId: string, date: string) {
@@ -265,6 +314,7 @@ export default function ExpenseGrid({
                       ...item,
                       productId: product.id,
                       item: product.name,
+                      unit: product.unit ?? "",
                     }
                   : item,
               ),
@@ -282,7 +332,7 @@ export default function ExpenseGrid({
               ...group,
               items: group.items.map((item) =>
                 item.id === itemId
-                  ? { ...item, productId: null, item: text }
+                  ? { ...item, productId: null, item: text, unit: "" }
                   : item,
               ),
             }
@@ -333,7 +383,14 @@ export default function ExpenseGrid({
     setItemError(null);
 
     const dailyExpenseId = toLongId(group.id);
-    const itemId = toLongId(item.productId);
+    // Reloaded rows come back without a product id; recover it by name/unit.
+    const itemId =
+      toLongId(item.productId) ??
+      toLongId(
+        findProductForItem(products, item.item, item.unit)?.id,
+      );
+    // A numeric row id means the backend already stored this item cost.
+    const itemCostId = toLongId(item.id);
 
     if (itemId === null) {
       setItemError({ itemId: item.id, message: "Select Product" });
@@ -345,14 +402,20 @@ export default function ExpenseGrid({
       setSavingItemId(item.id);
 
       try {
-        await createItemCost({
+        const payload = {
           itemId,
           qty: item.qty ?? 0,
           unitPrice: item.unitPrice ?? 0,
           totalPrice: item.amount ?? 0,
           expenseType: EXPENSE_TYPE_API[item.expenseType],
           dailyExpenseId,
-        });
+        };
+
+        if (itemCostId !== null) {
+          await updateItemCost({ ...payload, id: itemCostId });
+        } else {
+          await createItemCost(payload);
+        }
       } catch (error) {
         setItemError({
           itemId: item.id,
@@ -366,6 +429,14 @@ export default function ExpenseGrid({
       }
 
       setSavingItemId(null);
+
+      if (onGroupsReload) {
+        // Re-read the tab's month so the grid shows the saved row from the
+        // backend. The next blank row is appended once the reload lands.
+        addRowAfterReload.current = group.id;
+        onGroupsReload();
+        return;
+      }
     }
 
     addItem(group.id);
@@ -491,9 +562,9 @@ export default function ExpenseGrid({
   }
 
   return (
-    <div className="overflow-x-auto">
+    <div className="max-h-[70vh] overflow-auto [scrollbar-gutter:stable]">
       <table className="w-full min-w-[880px] table-fixed border-collapse text-sm">
-        <thead>
+        <thead className="sticky top-0 z-10">
           <tr>
             <th scope="col" className={`${headerCell} w-40`}>
               Date
@@ -530,11 +601,21 @@ export default function ExpenseGrid({
                 <td className={bodyCell}>
                   <ProductCombobox
                     products={products}
-                    productId={item.productId}
                     value={item.item}
+                    tone={
+                      item.expenseType === "One Time Cost"
+                        ? "danger"
+                        : item.expenseType === "Monthly Fixed"
+                          ? "info"
+                          : "default"
+                    }
                     unitLabel={
-                      products.find((product) => product.id === item.productId)
-                        ?.unit ?? ""
+                      item.unit ||
+                      products.find(
+                        (product) =>
+                          String(product.id) === String(item.productId),
+                      )?.unit ||
+                      ""
                     }
                     onSelect={(product) =>
                       selectProduct(group.id, item.id, product)
@@ -582,7 +663,13 @@ export default function ExpenseGrid({
                       qtyInputRefs.current.get(item.id)?.focus();
                     }}
                     aria-label={`Expense type, date row ${groupIndex + 1}, item ${itemIndex + 1}`}
-                    className={`${inputClass} cursor-pointer`}
+                    className={`${inputClass} cursor-pointer ${
+                      item.expenseType === "One Time Cost"
+                        ? "text-red-600"
+                        : item.expenseType === "Monthly Fixed"
+                          ? "text-blue-600"
+                          : "text-zinc-900"
+                    }`}
                   >
                     {EXPENSE_TYPES.map((type) => (
                       <option key={type} value={type}>
@@ -624,7 +711,7 @@ export default function ExpenseGrid({
                     }}
                     placeholder="0"
                     aria-label={`Quantity, date row ${groupIndex + 1}, item ${itemIndex + 1}`}
-                    className={`${inputClass} text-right`}
+                    className={`${inputClass} text-right text-zinc-900`}
                   />
                 </td>
 
@@ -662,13 +749,21 @@ export default function ExpenseGrid({
                     }}
                     placeholder="0.00"
                     aria-label={`Unit price, date row ${groupIndex + 1}, item ${itemIndex + 1}`}
-                    className={`${inputClass} text-right`}
+                    className={`${inputClass} text-right text-zinc-900`}
                   />
                 </td>
 
                 <td className={bodyCell}>
                   {/* Auto-calculated from qty × unit price; not editable. */}
-                  <div className="flex h-10 items-center justify-end px-3 text-sm tabular-nums text-zinc-700">
+                  <div
+                    className={`flex h-10 items-center justify-end px-3 text-sm tabular-nums ${
+                      item.expenseType === "One Time Cost"
+                        ? "font-bold text-red-600"
+                        : item.expenseType === "Monthly Fixed"
+                          ? "font-bold text-blue-600"
+                          : "text-zinc-700"
+                    }`}
+                  >
                     {item.amount === null ? "" : item.amount.toFixed(2)}
                   </div>
                 </td>
@@ -685,7 +780,7 @@ export default function ExpenseGrid({
               ) : (
                 <td className={bodyCell} />
               )}
-              <td colSpan={5} className={bodyCell}>
+              <td colSpan={4} className={bodyCell}>
                 <button
                   type="button"
                   onClick={() => addItem(group.id)}
@@ -699,6 +794,12 @@ export default function ExpenseGrid({
                     Saving item…
                   </p>
                 ) : null}
+              </td>
+              <td
+                className={`${bodyCell} pr-3 text-right text-sm font-bold tabular-nums text-zinc-900`}
+              >
+                <span className="sr-only">Total: </span>
+                {groupTotal(group.items).toFixed(2)}
               </td>
               {group.items.length === 0 ? (
                 renderDeleteCell(group, 1)
