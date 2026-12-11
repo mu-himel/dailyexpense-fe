@@ -5,14 +5,16 @@ const currency = new Intl.NumberFormat("en-BD", {
   minimumFractionDigits: 2,
 });
 
+const date = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+
 export function formatCurrency(value: number) {
   return currency.format(value);
 }
 
 export function formatDate(value: string) {
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  }).format(new Date(`${value}T00:00:00`));
+  return date.format(new Date(`${value}T00:00:00`));
 }

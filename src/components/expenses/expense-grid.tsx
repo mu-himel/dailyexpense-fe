@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import ProductCombobox from "@/components/expenses/product-combobox";
 import ConfirmDialog from "@/components/ui/confirm-dialog";
 import DateField from "@/components/ui/date-field";
@@ -98,9 +98,12 @@ function findProductForItem(products: Product[], name: string, unit: string) {
   );
 }
 
-/** Rounds to 2 decimals, matching the backend's `BigDecimal` amounts. */
+/**
+ * Rounds to the nearest whole taka. Item amounts are money totals, and the grid
+ * displays them with two decimals (e.g. 140.04 becomes 140.00).
+ */
 function roundAmount(value: number) {
-  return Math.round(value * 100) / 100;
+  return Math.round(value);
 }
 
 function computeAmount(qty: number | null, unitPrice: number | null) {
@@ -181,7 +184,7 @@ const bodyCell = "border border-zinc-200 p-0";
 const inputClass =
   "h-10 w-full bg-transparent px-3 text-sm outline-none transition-colors placeholder:text-zinc-400 focus:bg-emerald-50";
 
-export default function ExpenseGrid({
+function ExpenseGrid({
   month,
   year,
   products,
@@ -855,3 +858,5 @@ export default function ExpenseGrid({
     </div>
   );
 }
+
+export default memo(ExpenseGrid);

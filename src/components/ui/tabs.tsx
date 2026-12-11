@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import ExpenseGrid, {
   type ExpenseGroup,
 } from "@/components/expenses/expense-grid";
@@ -78,6 +85,8 @@ export default function Tabs({
   const [isCreating, setIsCreating] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
+  /** Products are global to the grid, so fetch them once per mounted page. */
+  const productsRequested = useRef(false);
 
   useEffect(() => {
     dispatch(fetchMonthlyExpenses(year));
@@ -116,10 +125,30 @@ export default function Tabs({
   const activeMonth = activeTab?.month ?? null;
   const activeYear = activeTab?.year ?? null;
 
+  const activeTabStatus = useAppSelector((state) =>
+    activeTabId ? state.expenses.byTab[activeTabId]?.status : undefined,
+  );
+  /**
+   * The tab highlight must paint before the (potentially heavy) grid does.
+   * Deferring the id keeps the click render cheap: it shows a loader first, and
+   * the grid's rows render in a transition right after.
+   */
+  const deferredActiveId = useDeferredValue(activeTabId);
+  const isSwitchingTab = deferredActiveId !== activeTabId;
+  const lastReloadKey = useRef(reloadKey);
+
   useEffect(() => {
     if (activeTabId === null || activeMonth === null || activeYear === null) {
       return;
     }
+
+    const forced = lastReloadKey.current !== reloadKey;
+    lastReloadKey.current = reloadKey;
+
+    // Groups are cached per tab, so revisiting a tab renders from the store
+    // instead of blanking out for another request. A `reloadKey` bump (after a
+    // save or delete) forces a refetch.
+    if (!forced && activeTabStatus !== undefined) return;
 
     void dispatch(
       fetchDailyExpenses({
@@ -128,27 +157,29 @@ export default function Tabs({
         year: activeYear,
       }),
     );
-  }, [dispatch, activeTabId, activeMonth, activeYear, reloadKey]);
+  }, [
+    dispatch,
+    activeTabId,
+    activeMonth,
+    activeYear,
+    activeTabStatus,
+    reloadKey,
+  ]);
 
   useEffect(() => {
-    if (activeTabId === null) return;
+    if (activeTabId === null || productsRequested.current) return;
 
-    let cancelled = false;
+    productsRequested.current = true;
 
-    // Products are only needed by the grid, so they are (re)loaded with the tab
-    // that opens it instead of unconditionally when the page loads.
-    // `api.get` dedupes the Strict Mode re-run.
+    // Products are only needed by the grid, so they are loaded with the first
+    // open tab instead of unconditionally when the page loads. They are global
+    // to the page, so switching tabs must not refetch them.
     listProducts(0, 1000)
-      .then((data) => {
-        if (!cancelled) setProducts(data.items);
-      })
+      .then((data) => setProducts(data.items))
       .catch(() => {
-        if (!cancelled) setProducts([]);
+        productsRequested.current = false;
+        setProducts([]);
       });
-
-    return () => {
-      cancelled = true;
-    };
   }, [activeTabId]);
 
   const activeTabInfo = useMemo<ActiveTabInfo | null>(
@@ -214,11 +245,11 @@ export default function Tabs({
   }
 
   function selectTab(tab: Tab) {
-    // A date picked in the previous tab must not filter the new tab's totals.
-    if (tab.id !== activeTab?.id) setSelectedGroupId(null);
+    if (tab.id === activeTab?.id) return;
 
+    // A date picked in the previous tab must not filter the new tab's totals.
+    setSelectedGroupId(null);
     setActiveId(tab.id);
-    setReloadKey((value) => value + 1);
   }
 
   function addTab(month: number, year: number) {
@@ -234,9 +265,38 @@ export default function Tabs({
     });
   }
 
-  function updateGroups(tabIdToUpdate: string, groups: ExpenseGroup[]) {
-    dispatch(updateExpenseGroups({ tabId: tabIdToUpdate, groups }));
-  }
+  const handleGroupsChange = useCallback(
+    (groups: ExpenseGroup[]) => {
+      if (activeTabId === null) return;
+
+      dispatch(updateExpenseGroups({ tabId: activeTabId, groups }));
+    },
+    [dispatch, activeTabId],
+  );
+
+  const handleGroupsReload = useCallback(() => {
+    setReloadKey((value) => value + 1);
+  }, []);
+
+  const handleSelectDate = useCallback((group: ExpenseGroup) => {
+    setSelectedGroupId(group.id);
+  }, []);
+
+  const handleGroupDeleted = useCallback((deletedId: string) => {
+    setSelectedGroupId((current) =>
+      current === deletedId ? null : current,
+    );
+  }, []);
+
+  /**
+   * While a tab switch is in flight, and while a tab's groups have not arrived
+   * yet, show a loader instead of rendering a grid whose rows can block the
+   * paint (and therefore the tab's active color).
+   */
+  const showExpenseLoader =
+    isSwitchingTab ||
+    groupsStatus === "idle" ||
+    (groupsStatus === "loading" && activeGroups.length === 0);
 
   return (
     <section aria-label="Expense tabs">
@@ -309,44 +369,48 @@ export default function Tabs({
           id={`panel-${activeTab.id}`}
           aria-labelledby={`tab-${activeTab.id}`}
         >
-          {groupsStatus === "loading" ? (
-            <p role="status" className="mb-2 text-sm text-zinc-500">
-              Loading expenses…
-            </p>
-          ) : null}
-
-          {groupsStatus === "failed" ? (
-            <div
-              role="alert"
-              className="mb-2 flex items-center justify-between gap-3 border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
-            >
-              <span>{groupsError}</span>
-              <button
-                type="button"
-                onClick={() => setReloadKey((value) => value + 1)}
-                className="h-8 shrink-0 cursor-pointer border border-red-300 bg-white px-3 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100"
-              >
-                Retry
-              </button>
+          {showExpenseLoader ? (
+            <div className="flex min-h-64 items-center justify-center border border-zinc-200 bg-white p-8">
+              <ExpenseLoader label="Loading expenses…" />
             </div>
-          ) : null}
+          ) : (
+            <>
+              {groupsStatus === "loading" ? (
+                <p role="status" className="mb-2 text-sm text-zinc-500">
+                  Loading expenses…
+                </p>
+              ) : null}
 
-          <ExpenseGrid
-            month={activeTab.month}
-            year={activeTab.year}
-            products={products}
-            groups={activeGroups}
-            onGroupsChange={(groups) => updateGroups(activeTab.id, groups)}
-            onGroupDeleted={(deletedId) =>
-              setSelectedGroupId((current) =>
-                current === deletedId ? null : current,
-              )
-            }
-            onGroupsReload={() => setReloadKey((value) => value + 1)}
-            selectedGroupId={selectedGroupId}
-            onSelectDate={(group) => setSelectedGroupId(group.id)}
-            loading={groupsStatus === "loading"}
-          />
+              {groupsStatus === "failed" ? (
+                <div
+                  role="alert"
+                  className="mb-2 flex items-center justify-between gap-3 border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
+                >
+                  <span>{groupsError}</span>
+                  <button
+                    type="button"
+                    onClick={handleGroupsReload}
+                    className="h-8 shrink-0 cursor-pointer border border-red-300 bg-white px-3 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : null}
+
+              <ExpenseGrid
+                month={activeTab.month}
+                year={activeTab.year}
+                products={products}
+                groups={activeGroups}
+                onGroupsChange={handleGroupsChange}
+                onGroupDeleted={handleGroupDeleted}
+                onGroupsReload={handleGroupsReload}
+                selectedGroupId={selectedGroupId}
+                onSelectDate={handleSelectDate}
+                loading={groupsStatus === "loading"}
+              />
+            </>
+          )}
         </div>
       ) : (
         <div
