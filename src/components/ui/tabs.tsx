@@ -84,9 +84,13 @@ export default function Tabs({
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  /** Scroll offset to hand to the grid when the next tab mounts. */
+  const [initialScrollTop, setInitialScrollTop] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
   /** Products are global to the grid, so fetch them once per mounted page. */
   const productsRequested = useRef(false);
+  /** Vertical scroll offset remembered per tab, so switching tabs restores it. */
+  const scrollPositions = useRef(new Map<string, number>());
 
   useEffect(() => {
     dispatch(fetchMonthlyExpenses(year));
@@ -247,6 +251,8 @@ export default function Tabs({
   function selectTab(tab: Tab) {
     if (tab.id === activeTab?.id) return;
 
+    // Restore this tab's last scroll offset when its grid mounts again.
+    setInitialScrollTop(scrollPositions.current.get(tab.id) ?? 0);
     // A date picked in the previous tab must not filter the new tab's totals.
     setSelectedGroupId(null);
     setActiveId(tab.id);
@@ -255,6 +261,7 @@ export default function Tabs({
   function addTab(month: number, year: number) {
     const id = tabId(year, month + 1);
 
+    setInitialScrollTop(0);
     setActiveId(id);
     setReloadKey((value) => value + 1);
     dispatch(fetchMonthlyExpenses(year));
@@ -287,6 +294,15 @@ export default function Tabs({
       current === deletedId ? null : current,
     );
   }, []);
+
+  const handleGridScroll = useCallback(
+    (scrollTop: number) => {
+      if (activeTabId === null) return;
+
+      scrollPositions.current.set(activeTabId, scrollTop);
+    },
+    [activeTabId],
+  );
 
   /**
    * While a tab switch is in flight, and while a tab's groups have not arrived
@@ -408,6 +424,8 @@ export default function Tabs({
                 selectedGroupId={selectedGroupId}
                 onSelectDate={handleSelectDate}
                 loading={groupsStatus === "loading"}
+                initialScrollTop={initialScrollTop}
+                onScrollTopChange={handleGridScroll}
               />
             </>
           )}

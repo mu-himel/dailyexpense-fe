@@ -2,9 +2,12 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import Icon from "@/components/ui/icon";
-import type { Product } from "@/lib/product-service";
+import { listProducts, type Product } from "@/lib/product-service";
 
 const MAX_SUGGESTIONS = 8;
+
+/** Wait this long after the last keystroke before asking the server. */
+const SEARCH_DEBOUNCE_MS = 300;
 
 type ProductComboboxTone = "default" | "info" | "danger";
 
@@ -43,6 +46,13 @@ export default function ProductCombobox({
   const [isOpen, setIsOpen] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
   const [highlighted, setHighlighted] = useState(0);
+  const [results, setResults] = useState<{
+    /** Lower-cased term the items were fetched for. */
+    term: string;
+    items: Product[];
+  } | null>(null);
+  /** Ignores responses that belong to an older, already-typed-past query. */
+  const searchSeq = useRef(0);
   const [position, setPosition] = useState<{
     top: number;
     left: number;
@@ -56,11 +66,14 @@ export default function ProductCombobox({
   const normalized = query.trim().toLowerCase();
   const matches = (
     normalized
-      ? products.filter((product) =>
+      ? (results?.items ?? []).filter((product) =>
           product.name.toLowerCase().includes(normalized),
         )
       : products
   ).slice(0, MAX_SUGGESTIONS);
+  /** A search is still running (or debouncing) for the current term. */
+  const isSearchPending =
+    normalized !== "" && (results?.term ?? "") !== normalized;
 
   const activeIndex = Math.min(highlighted, Math.max(0, matches.length - 1));
 
@@ -80,6 +93,30 @@ export default function ProductCombobox({
       window.removeEventListener("resize", closeOnScroll);
     };
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const term = query.trim();
+    if (!term) return;
+
+    const seq = ++searchSeq.current;
+    const timer = window.setTimeout(() => {
+      listProducts(0, MAX_SUGGESTIONS, term)
+        .then((data) => {
+          if (searchSeq.current !== seq) return;
+
+          setResults({ term: term.toLowerCase(), items: data.items });
+        })
+        .catch(() => {
+          if (searchSeq.current !== seq) return;
+
+          setResults({ term: term.toLowerCase(), items: [] });
+        });
+    }, SEARCH_DEBOUNCE_MS);
+
+    return () => window.clearTimeout(timer);
+  }, [isOpen, query]);
 
   function setInputRef(element: HTMLInputElement | null) {
     inputRef.current = element;
@@ -187,7 +224,7 @@ export default function ProductCombobox({
         >
           {matches.length === 0 ? (
             <li className="px-3 py-2 text-sm text-zinc-500">
-              No matching products
+              {isSearchPending ? "Searching…" : "No matching products"}
             </li>
           ) : (
             matches.map((product, index) => (

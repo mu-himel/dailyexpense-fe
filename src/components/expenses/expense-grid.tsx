@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import ProductCombobox from "@/components/expenses/product-combobox";
 import ConfirmDialog from "@/components/ui/confirm-dialog";
 import DateField from "@/components/ui/date-field";
@@ -170,6 +170,10 @@ type ExpenseGridProps = {
   onGroupsReload?: () => void;
   /** True while the month's expense groups are being fetched. */
   loading?: boolean;
+  /** Vertical scroll offset to restore when this tab's grid mounts. */
+  initialScrollTop?: number;
+  /** Reports the grid's scroll offset so the tab can remember it. */
+  onScrollTopChange?: (scrollTop: number) => void;
 };
 
 type EditableField = "qty" | "unitPrice";
@@ -195,6 +199,8 @@ function ExpenseGrid({
   onGroupDeleted,
   onGroupsReload,
   loading = false,
+  initialScrollTop = 0,
+  onScrollTopChange,
 }: ExpenseGridProps) {
   const itemInputRefs = useRef(new Map<string, HTMLInputElement>());
   const expenseTypeRefs = useRef(new Map<string, HTMLSelectElement>());
@@ -205,6 +211,8 @@ function ExpenseGrid({
   const addRowAfterReload = useRef<string | null>(null);
   const groupsRef = useRef(groups);
   const onGroupsChangeRef = useRef(onGroupsChange);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const restoredScroll = useRef(false);
   const [addingDate, setAddingDate] = useState(false);
   const [dateError, setDateError] = useState<string | null>(null);
   const [groupToDelete, setGroupToDelete] = useState<ExpenseGroup | null>(null);
@@ -223,6 +231,20 @@ function ExpenseGrid({
   useEffect(() => {
     onGroupsChangeRef.current = onGroupsChange;
   }, [onGroupsChange]);
+
+  useLayoutEffect(() => {
+    if (restoredScroll.current) return;
+
+    const container = scrollerRef.current;
+    if (!container) return;
+
+    // Groups can arrive after mount (the tab's request may still be running),
+    // so wait for the first real payload before restoring the offset.
+    if (groups.length === 0 && loading) return;
+
+    container.scrollTop = initialScrollTop;
+    restoredScroll.current = true;
+  }, [groups, loading, initialScrollTop]);
 
   useEffect(() => {
     const pending = pendingFocus.current;
@@ -571,7 +593,13 @@ function ExpenseGrid({
   // document grow to the height of every row, so the browser scrollbar can
   // keep scrolling past the clipped grid.
   return (
-    <div className="relative max-h-[70vh] overflow-auto [scrollbar-gutter:stable]">
+    <div
+      ref={scrollerRef}
+      onScroll={(event) =>
+        onScrollTopChange?.(event.currentTarget.scrollTop)
+      }
+      className="relative max-h-[70vh] overflow-auto [scrollbar-gutter:stable]"
+    >
       <table className="w-full min-w-[880px] table-fixed border-collapse text-sm">
         <thead className="sticky top-0 z-10">
           <tr>
