@@ -22,6 +22,8 @@ type Tab = {
   month: number;
   year: number;
   budget: number;
+  /** Backend row id from the monthly expenses list, when present. */
+  monthlyExpenseId: string | number | null;
 };
 
 /** Summary of the open tab, reported to the page for the budget editor. */
@@ -32,6 +34,8 @@ export type ActiveTabInfo = {
   numberOfMonth: number;
   year: number;
   budgetAmount: number;
+  /** Backend row id, sent with budget updates when it exists. */
+  monthlyExpenseId: string | number | null;
 };
 
 const NO_GROUPS: ExpenseGroup[] = [];
@@ -92,6 +96,7 @@ export default function Tabs({
           month,
           year: expense.year,
           budget: expense.budgetAmount,
+          monthlyExpenseId: expense.id ?? null,
         };
       }),
     [monthlyExpenses],
@@ -155,6 +160,7 @@ export default function Tabs({
             numberOfMonth: activeTab.month + 1,
             year: activeTab.year,
             budgetAmount: activeTab.budget,
+            monthlyExpenseId: activeTab.monthlyExpenseId,
           }
         : null,
     [activeTab],

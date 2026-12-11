@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Icon from "@/components/ui/icon";
 import { ApiError } from "@/lib/api";
 import {
@@ -79,6 +79,7 @@ export default function ProductManager() {
   const [draftUnit, setDraftUnit] = useState("");
   const [savingId, setSavingId] = useState<Product["id"] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -147,6 +148,7 @@ export default function ProductManager() {
       await createProduct({ name: trimmedName, unit: trimmedUnit });
       setName("");
       setUnit("");
+      nameInputRef.current?.focus();
       setLoading(true);
 
       if (search || page === 0) {
@@ -265,6 +267,7 @@ export default function ProductManager() {
           <label className="flex flex-col gap-1.5">
             <span className="text-sm font-medium">Product name</span>
             <input
+              ref={nameInputRef}
               type="text"
               value={name}
               onChange={(event) => setName(event.target.value)}

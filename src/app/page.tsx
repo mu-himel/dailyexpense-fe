@@ -19,6 +19,7 @@ export default function DashboardPage() {
 
     await dispatch(
       saveMonthlyBudget({
+        id: activeTab.monthlyExpenseId,
         numberOfMonth: activeTab.numberOfMonth,
         year: activeTab.year,
         budgetAmount: amount,

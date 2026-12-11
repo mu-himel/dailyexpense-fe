@@ -561,8 +561,14 @@ export default function ExpenseGrid({
     );
   }
 
+  // `relative` is required, not cosmetic: the `sr-only` spans inside the cells
+  // are absolutely positioned, and without a positioned containing block in
+  // this scroller they anchor to the initial containing block instead. That
+  // places them at their static position far down the page and lets the
+  // document grow to the height of every row, so the browser scrollbar can
+  // keep scrolling past the clipped grid.
   return (
-    <div className="max-h-[70vh] overflow-auto [scrollbar-gutter:stable]">
+    <div className="relative max-h-[70vh] overflow-auto [scrollbar-gutter:stable]">
       <table className="w-full min-w-[880px] table-fixed border-collapse text-sm">
         <thead className="sticky top-0 z-10">
           <tr>
@@ -575,11 +581,11 @@ export default function ExpenseGrid({
             <th scope="col" className={`${headerCell} w-36`}>
               Expense Type
             </th>
-            <th scope="col" className={`${headerCell} w-20`}>
-              Qty
-            </th>
             <th scope="col" className={`${headerCell} w-28`}>
               Unit Price
+            </th>
+            <th scope="col" className={`${headerCell} w-20`}>
+              Qty
             </th>
             <th scope="col" className={`${headerCell} w-36`}>
               Expense Amount
@@ -660,7 +666,7 @@ export default function ExpenseGrid({
                       if (event.key !== "Tab" || event.shiftKey) return;
 
                       event.preventDefault();
-                      qtyInputRefs.current.get(item.id)?.focus();
+                      unitPriceInputRefs.current.get(item.id)?.focus();
                     }}
                     aria-label={`Expense type, date row ${groupIndex + 1}, item ${itemIndex + 1}`}
                     className={`${inputClass} cursor-pointer ${
@@ -679,43 +685,7 @@ export default function ExpenseGrid({
                   </select>
                 </td>
 
-                <td className={bodyCell}>
-                  <input
-                    ref={(element) => {
-                      if (element) {
-                        qtyInputRefs.current.set(item.id, element);
-                      } else {
-                        qtyInputRefs.current.delete(item.id);
-                      }
-                    }}
-                    type="number"
-                    inputMode="decimal"
-                    min="0"
-                    step="0.5"
-                    defaultValue={item.qty ?? ""}
-                    onChange={(event) =>
-                      updateItem(
-                        group.id,
-                        item.id,
-                        "qty",
-                        event.target.value === ""
-                          ? null
-                          : Number(event.target.value),
-                      )
-                    }
-                    onKeyDown={(event) => {
-                      if (event.key !== "Tab" || event.shiftKey) return;
-
-                      event.preventDefault();
-                      unitPriceInputRefs.current.get(item.id)?.focus();
-                    }}
-                    placeholder="0"
-                    aria-label={`Quantity, date row ${groupIndex + 1}, item ${itemIndex + 1}`}
-                    className={`${inputClass} text-right text-zinc-900`}
-                  />
-                </td>
-
-                <td className={bodyCell}>
+                <td key="unit-price" className={bodyCell}>
                   <input
                     ref={(element) => {
                       if (element) {
@@ -740,6 +710,42 @@ export default function ExpenseGrid({
                       )
                     }
                     onKeyDown={(event) => {
+                      if (event.key !== "Tab" || event.shiftKey) return;
+
+                      event.preventDefault();
+                      qtyInputRefs.current.get(item.id)?.focus();
+                    }}
+                    placeholder="0.00"
+                    aria-label={`Unit price, date row ${groupIndex + 1}, item ${itemIndex + 1}`}
+                    className={`${inputClass} text-right text-zinc-900`}
+                  />
+                </td>
+
+                <td key="qty" className={bodyCell}>
+                  <input
+                    ref={(element) => {
+                      if (element) {
+                        qtyInputRefs.current.set(item.id, element);
+                      } else {
+                        qtyInputRefs.current.delete(item.id);
+                      }
+                    }}
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="0.5"
+                    defaultValue={item.qty ?? ""}
+                    onChange={(event) =>
+                      updateItem(
+                        group.id,
+                        item.id,
+                        "qty",
+                        event.target.value === ""
+                          ? null
+                          : Number(event.target.value),
+                      )
+                    }
+                    onKeyDown={(event) => {
                       if (event.key !== "Enter" || event.nativeEvent.isComposing) {
                         return;
                       }
@@ -747,8 +753,8 @@ export default function ExpenseGrid({
                       event.preventDefault();
                       void saveItemAndAddRow(group, item);
                     }}
-                    placeholder="0.00"
-                    aria-label={`Unit price, date row ${groupIndex + 1}, item ${itemIndex + 1}`}
+                    placeholder="0"
+                    aria-label={`Quantity, date row ${groupIndex + 1}, item ${itemIndex + 1}`}
                     className={`${inputClass} text-right text-zinc-900`}
                   />
                 </td>

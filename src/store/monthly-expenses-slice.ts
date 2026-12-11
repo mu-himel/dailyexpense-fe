@@ -44,6 +44,7 @@ export const fetchMonthlyExpenses = createAsyncThunk(
 export const saveMonthlyBudget = createAsyncThunk(
   "monthlyExpenses/saveBudget",
   async (input: {
+    id?: string | number | null;
     numberOfMonth: number;
     year: number;
     budgetAmount: number;
