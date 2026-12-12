@@ -36,8 +36,8 @@ export default function RunningCostAside({ detail }: RunningCostAsideProps) {
             {detail.date ? formatDate(detail.date) : "Whole month"}
           </p>
 
-          <dl className="mt-3 space-y-2">
-            <div className="flex items-baseline justify-between gap-3">
+          <dl className="mt-3 space-y-2  ">
+            <div className="flex items-baseline justify-between gap-3 border-b border-zinc-200 pb-3">
               <dt className="text-zinc-600">Running cost</dt>
               <dd className="text-zinc-900">
                 <Amount value={detail.runningCost} />
