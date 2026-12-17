@@ -1,12 +1,28 @@
 "use client";
 
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import ProductCombobox from "@/components/expenses/product-combobox";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import ExpenseGroupRow, {
+  bodyCell,
+  type EditableField,
+} from "@/components/expenses/expense-group-row";
 import ConfirmDialog from "@/components/ui/confirm-dialog";
-import DateField from "@/components/ui/date-field";
 import Icon from "@/components/ui/icon";
 import { ApiError } from "@/lib/api";
-import { createExpense, createItemCost, deleteExpense, updateItemCost } from "@/lib/expense-service";
+import {
+  createExpense,
+  createItemCost,
+  deleteExpense,
+  updateItemCost,
+} from "@/lib/expense-service";
+import { roundAmount } from "@/lib/format";
 import type { Product } from "@/lib/product-service";
 
 export type ExpenseType = "Regular" | "Monthly Fixed" | "One Time Cost";
@@ -98,23 +114,10 @@ function findProductForItem(products: Product[], name: string, unit: string) {
   );
 }
 
-/**
- * Rounds to the nearest whole taka. Item amounts are money totals, and the grid
- * displays them with two decimals (e.g. 140.04 becomes 140.00).
- */
-function roundAmount(value: number) {
-  return Math.round(value);
-}
-
 function computeAmount(qty: number | null, unitPrice: number | null) {
   if (qty === null || unitPrice === null) return null;
 
   return roundAmount(qty * unitPrice);
-}
-
-/** Sums the group's item amounts for the row total. */
-function groupTotal(items: ExpenseItem[]) {
-  return items.reduce((sum, item) => sum + (item.amount ?? 0), 0);
 }
 
 function isLeapYear(year: number) {
@@ -176,17 +179,14 @@ type ExpenseGridProps = {
   onScrollTopChange?: (scrollTop: number) => void;
 };
 
-type EditableField = "qty" | "unitPrice";
-
 type FocusField = "item" | "expenseType";
 
 const headerCell =
   "sticky top-0 z-10 border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-zinc-50";
 
-const bodyCell = "border border-zinc-200 p-0";
-
-const inputClass =
-  "h-10 w-full bg-transparent px-3 text-sm outline-none transition-colors placeholder:text-zinc-400 focus:bg-emerald-50";
+/** Date groups mounted on first paint; the rest attach as the grid is scrolled. */
+const INITIAL_GROUP_BATCH = 2;
+const GROUP_BATCH_STEP = 4;
 
 function ExpenseGrid({
   month,
@@ -219,6 +219,16 @@ function ExpenseGrid({
   const [deletingGroup, setDeletingGroup] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [savingItemId, setSavingItemId] = useState<string | null>(null);
+  const savingItemIdRef = useRef<string | null>(null);
+  /**
+   * Number of date groups currently mounted. A month with many daily groups
+   * (and hundreds of item rows) would otherwise block the paint after its
+   * fetch resolves; the remaining groups attach as the user scrolls.
+   */
+  const [visibleGroupCount, setVisibleGroupCount] = useState(() =>
+    initialScrollTop > 0 ? Number.MAX_SAFE_INTEGER : INITIAL_GROUP_BATCH,
+  );
+  const previousGroupCount = useRef(groups.length);
   const [itemError, setItemError] = useState<{
     itemId: string;
     message: string;
@@ -231,6 +241,30 @@ function ExpenseGrid({
   useEffect(() => {
     onGroupsChangeRef.current = onGroupsChange;
   }, [onGroupsChange]);
+
+  /** Product unit lookup shared by all rows to avoid per-row linear scans. */
+  const productUnitById = useMemo(() => {
+    const map = new Map<string, string>();
+
+    for (const product of products) {
+      map.set(String(product.id), product.unit ?? "");
+    }
+
+    return map;
+  }, [products]);
+
+  /**
+   * Applies a change to the latest groups and writes the result back to the
+   * store. Keeping this in a stable callback lets memoized rows skip re-renders.
+   */
+  const commitGroups = useCallback(
+    (updater: (current: ExpenseGroup[]) => ExpenseGroup[]) => {
+      const next = updater(groupsRef.current);
+      groupsRef.current = next;
+      onGroupsChangeRef.current(next);
+    },
+    [],
+  );
 
   useLayoutEffect(() => {
     if (restoredScroll.current) return;
@@ -245,6 +279,54 @@ function ExpenseGrid({
     container.scrollTop = initialScrollTop;
     restoredScroll.current = true;
   }, [groups, loading, initialScrollTop]);
+
+  useEffect(() => {
+    const container = scrollerRef.current;
+    if (!container) return;
+
+    // Keep the previous "showing everything" state when a group is appended
+    // (e.g. after adding a date), so the new group is visible immediately.
+    const grew = groups.length > previousGroupCount.current;
+    const wasShowingAll =
+      previousGroupCount.current > 0 &&
+      visibleGroupCount >= previousGroupCount.current;
+    previousGroupCount.current = groups.length;
+
+    if (grew && wasShowingAll) {
+      setVisibleGroupCount(groups.length);
+      return;
+    }
+
+    if (visibleGroupCount >= groups.length) return;
+
+    // If the mounted groups do not fill the viewport, pull in another batch
+    // so the user has something to scroll.
+    if (container.scrollHeight <= container.clientHeight + 1) {
+      setVisibleGroupCount((count) =>
+        Math.min(groups.length, count + GROUP_BATCH_STEP),
+      );
+    }
+  }, [groups.length, visibleGroupCount]);
+
+  const requestMoreGroups = useCallback(() => {
+    setVisibleGroupCount((count) =>
+      Math.min(groupsRef.current.length, count + GROUP_BATCH_STEP),
+    );
+  }, []);
+
+  function handleGridScroll(event: React.UIEvent<HTMLDivElement>) {
+    const container = event.currentTarget;
+    onScrollTopChange?.(container.scrollTop);
+
+    if (visibleGroupCount >= groups.length) return;
+
+    if (
+      container.scrollTop + container.clientHeight >=
+      container.scrollHeight - 300
+    ) {
+      requestMoreGroups();
+    }
+  }
 
   useEffect(() => {
     const pending = pendingFocus.current;
@@ -285,187 +367,201 @@ function ExpenseGrid({
     );
   }, [groups]);
 
-  function updateDate(groupId: string, date: string) {
-    onGroupsChange(
-      groups.map((group) =>
-        group.id === groupId ? { ...group, date } : group,
-      ),
-    );
-  }
+  const updateDate = useCallback(
+    (groupId: string, date: string) => {
+      commitGroups((current) =>
+        current.map((group) =>
+          group.id === groupId ? { ...group, date } : group,
+        ),
+      );
+    },
+    [commitGroups],
+  );
 
-  function updateItem(
-    groupId: string,
-    itemId: string,
-    field: EditableField,
-    value: number | null,
-  ) {
-    onGroupsChange(
-      groups.map((group) =>
-        group.id === groupId
-          ? {
-              ...group,
-              items: group.items.map((item) => {
-                if (item.id !== itemId) return item;
+  const updateItem = useCallback(
+    (
+      groupId: string,
+      itemId: string,
+      field: EditableField,
+      value: number | null,
+    ) => {
+      commitGroups((current) =>
+        current.map((group) =>
+          group.id === groupId
+            ? {
+                ...group,
+                items: group.items.map((item) => {
+                  if (item.id !== itemId) return item;
 
-                const next = { ...item, [field]: value };
+                  const next = { ...item, [field]: value };
 
-                return {
-                  ...next,
-                  amount: computeAmount(next.qty, next.unitPrice),
-                };
-              }),
-            }
-          : group,
-      ),
-    );
-  }
+                  return {
+                    ...next,
+                    amount: computeAmount(next.qty, next.unitPrice),
+                  };
+                }),
+              }
+            : group,
+        ),
+      );
+    },
+    [commitGroups],
+  );
 
-  function selectProduct(
-    groupId: string,
-    itemId: string,
-    product: Product,
-  ) {
-    pendingFocus.current = { id: itemId, field: "expenseType" };
-    setItemError((current) => (current?.itemId === itemId ? null : current));
+  const selectProduct = useCallback(
+    (groupId: string, itemId: string, product: Product) => {
+      pendingFocus.current = { id: itemId, field: "expenseType" };
+      setItemError((current) => (current?.itemId === itemId ? null : current));
 
-    onGroupsChange(
-      groups.map((group) =>
-        group.id === groupId
-          ? {
-              ...group,
-              items: group.items.map((item) =>
-                item.id === itemId
-                  ? {
-                      ...item,
-                      productId: product.id,
-                      item: product.name,
-                      unit: product.unit ?? "",
-                    }
-                  : item,
-              ),
-            }
-          : group,
-      ),
-    );
-  }
+      commitGroups((current) =>
+        current.map((group) =>
+          group.id === groupId
+            ? {
+                ...group,
+                items: group.items.map((item) =>
+                  item.id === itemId
+                    ? {
+                        ...item,
+                        productId: product.id,
+                        item: product.name,
+                        unit: product.unit ?? "",
+                      }
+                    : item,
+                ),
+              }
+            : group,
+        ),
+      );
+    },
+    [commitGroups],
+  );
 
-  function changeItemText(groupId: string, itemId: string, text: string) {
-    onGroupsChange(
-      groups.map((group) =>
-        group.id === groupId
-          ? {
-              ...group,
-              items: group.items.map((item) =>
-                item.id === itemId
-                  ? { ...item, productId: null, item: text, unit: "" }
-                  : item,
-              ),
-            }
-          : group,
-      ),
-    );
-  }
+  const changeItemText = useCallback(
+    (groupId: string, itemId: string, text: string) => {
+      commitGroups((current) =>
+        current.map((group) =>
+          group.id === groupId
+            ? {
+                ...group,
+                items: group.items.map((item) =>
+                  item.id === itemId
+                    ? { ...item, productId: null, item: text, unit: "" }
+                    : item,
+                ),
+              }
+            : group,
+        ),
+      );
+    },
+    [commitGroups],
+  );
 
-  function updateExpenseType(
-    groupId: string,
-    itemId: string,
-    expenseType: ExpenseType,
-  ) {
-    onGroupsChange(
-      groups.map((group) =>
-        group.id === groupId
-          ? {
-              ...group,
-              items: group.items.map((item) =>
-                item.id === itemId ? { ...item, expenseType } : item,
-              ),
-            }
-          : group,
-      ),
-    );
-  }
+  const updateExpenseType = useCallback(
+    (groupId: string, itemId: string, expenseType: ExpenseType) => {
+      commitGroups((current) =>
+        current.map((group) =>
+          group.id === groupId
+            ? {
+                ...group,
+                items: group.items.map((item) =>
+                  item.id === itemId ? { ...item, expenseType } : item,
+                ),
+              }
+            : group,
+        ),
+      );
+    },
+    [commitGroups],
+  );
 
-  function addItem(groupId: string) {
-    const newItem = createExpenseItem();
-    pendingFocus.current = { id: newItem.id, field: "item" };
+  const addItem = useCallback(
+    (groupId: string) => {
+      const newItem = createExpenseItem();
+      pendingFocus.current = { id: newItem.id, field: "item" };
 
-    onGroupsChange(
-      groups.map((group) =>
-        group.id === groupId
-          ? { ...group, items: [...group.items, newItem] }
-          : group,
-      ),
-    );
-  }
+      commitGroups((current) =>
+        current.map((group) =>
+          group.id === groupId
+            ? { ...group, items: [...group.items, newItem] }
+            : group,
+        ),
+      );
+    },
+    [commitGroups],
+  );
 
   /**
    * Enter in the unit price cell saves that row to `POST /item-costs` and
    * starts the next item row for the same date group.
    */
-  async function saveItemAndAddRow(group: ExpenseGroup, item: ExpenseItem) {
-    if (savingItemId) return;
+  const saveItemAndAddRow = useCallback(
+    async (group: ExpenseGroup, item: ExpenseItem) => {
+      if (savingItemIdRef.current) return;
 
-    setItemError(null);
+      setItemError(null);
 
-    const dailyExpenseId = toLongId(group.id);
-    // Reloaded rows come back without a product id; recover it by name/unit.
-    const itemId =
-      toLongId(item.productId) ??
-      toLongId(
-        findProductForItem(products, item.item, item.unit)?.id,
-      );
-    // A numeric row id means the backend already stored this item cost.
-    const itemCostId = toLongId(item.id);
+      const dailyExpenseId = toLongId(group.id);
+      // Reloaded rows come back without a product id; recover it by name/unit.
+      const itemId =
+        toLongId(item.productId) ??
+        toLongId(findProductForItem(products, item.item, item.unit)?.id);
+      // A numeric row id means the backend already stored this item cost.
+      const itemCostId = toLongId(item.id);
 
-    if (itemId === null) {
-      setItemError({ itemId: item.id, message: "Select Product" });
-      return;
-    }
+      if (itemId === null) {
+        setItemError({ itemId: item.id, message: "Select Product" });
+        return;
+      }
 
-    // Rows in a group that is not saved yet stay local and skip the request.
-    if (dailyExpenseId !== null) {
-      setSavingItemId(item.id);
+      // Rows in a group that is not saved yet stay local and skip the request.
+      if (dailyExpenseId !== null) {
+        savingItemIdRef.current = item.id;
+        setSavingItemId(item.id);
 
-      try {
-        const payload = {
-          itemId,
-          qty: item.qty ?? 0,
-          unitPrice: item.unitPrice ?? 0,
-          totalPrice: item.amount ?? 0,
-          expenseType: EXPENSE_TYPE_API[item.expenseType],
-          dailyExpenseId,
-        };
+        try {
+          const payload = {
+            itemId,
+            qty: item.qty ?? 0,
+            unitPrice: item.unitPrice ?? 0,
+            totalPrice: item.amount ?? 0,
+            expenseType: EXPENSE_TYPE_API[item.expenseType],
+            dailyExpenseId,
+          };
 
-        if (itemCostId !== null) {
-          await updateItemCost({ ...payload, id: itemCostId });
-        } else {
-          await createItemCost(payload);
+          if (itemCostId !== null) {
+            await updateItemCost({ ...payload, id: itemCostId });
+          } else {
+            await createItemCost(payload);
+          }
+        } catch (error) {
+          setItemError({
+            itemId: item.id,
+            message:
+              error instanceof ApiError
+                ? error.message
+                : "Could not save this item. Please try again.",
+          });
+          savingItemIdRef.current = null;
+          setSavingItemId(null);
+          return;
         }
-      } catch (error) {
-        setItemError({
-          itemId: item.id,
-          message:
-            error instanceof ApiError
-              ? error.message
-              : "Could not save this item. Please try again.",
-        });
+
+        savingItemIdRef.current = null;
         setSavingItemId(null);
-        return;
+
+        if (onGroupsReload) {
+          // Re-read the tab's month so the grid shows the saved row from the
+          // backend. The next blank row is appended once the reload lands.
+          addRowAfterReload.current = group.id;
+          onGroupsReload();
+          return;
+        }
       }
 
-      setSavingItemId(null);
-
-      if (onGroupsReload) {
-        // Re-read the tab's month so the grid shows the saved row from the
-        // backend. The next blank row is appended once the reload lands.
-        addRowAfterReload.current = group.id;
-        onGroupsReload();
-        return;
-      }
-    }
-
-    addItem(group.id);
-  }
+      addItem(group.id);
+    },
+    [addItem, onGroupsReload, products],
+  );
 
   async function addDate() {
     if (addingDate || loading) return;
@@ -506,10 +602,17 @@ function ExpenseGrid({
     }
   }
 
-  function requestDeleteGroup(group: ExpenseGroup) {
+  const requestDeleteGroup = useCallback((group: ExpenseGroup) => {
     setGroupToDelete(group);
     setDeleteError(null);
-  }
+  }, []);
+
+  const handleSelectDate = useCallback(
+    (group: ExpenseGroup) => {
+      onSelectDate?.(group);
+    },
+    [onSelectDate],
+  );
 
   function cancelDeleteGroup() {
     if (deletingGroup) return;
@@ -543,48 +646,8 @@ function ExpenseGrid({
   const lastGroup = groups[groups.length - 1];
   const canAddDate =
     !lastGroup || nextDateISO(lastGroup.date, month, year) !== null;
-
-  function renderDateCell(
-    group: ExpenseGroup,
-    groupIndex: number,
-    rowSpan?: number,
-  ) {
-    return (
-      <td
-        rowSpan={rowSpan}
-        onClick={() => onSelectDate?.(group)}
-        className={`${bodyCell} cursor-pointer align-top transition-colors ${
-          group.id === selectedGroupId ? "bg-emerald-50" : "hover:bg-emerald-50"
-        }`}
-      >
-        <DateField
-          value={group.date}
-          onChange={(value) => updateDate(group.id, value)}
-          onFocus={() => onSelectDate?.(group)}
-          ariaLabel={`Date for group ${groupIndex + 1}`}
-        />
-      </td>
-    );
-  }
-
-  function renderDeleteCell(group: ExpenseGroup, rowSpan?: number) {
-    return (
-      <td
-        rowSpan={rowSpan}
-        className={`${bodyCell} w-14 align-top`}
-      >
-        <button
-          type="button"
-          onClick={() => requestDeleteGroup(group)}
-          aria-label={`Delete expense group for ${group.date}`}
-          title="Delete this expense group"
-          className="flex h-10 w-full cursor-pointer items-center justify-center text-zinc-400 transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-red-600"
-        >
-          <Icon name="trash" className="h-4 w-4" />
-        </button>
-      </td>
-    );
-  }
+  const shownGroups = groups.slice(0, visibleGroupCount);
+  const hasMoreGroups = shownGroups.length < groups.length;
 
   // `relative` is required, not cosmetic: the `sr-only` spans inside the cells
   // are absolutely positioned, and without a positioned containing block in
@@ -595,9 +658,7 @@ function ExpenseGrid({
   return (
     <div
       ref={scrollerRef}
-      onScroll={(event) =>
-        onScrollTopChange?.(event.currentTarget.scrollTop)
-      }
+      onScroll={handleGridScroll}
       className="relative max-h-[70vh] overflow-auto [scrollbar-gutter:stable]"
     >
       <table className="w-full min-w-[880px] table-fixed border-collapse text-sm">
@@ -627,227 +688,44 @@ function ExpenseGrid({
           </tr>
         </thead>
 
-        {groups.map((group, groupIndex) => (
-          <tbody key={group.id}>
-            {group.items.map((item, itemIndex) => (
-              <tr key={item.id}>
-                {itemIndex === 0
-                  ? renderDateCell(group, groupIndex, group.items.length)
-                  : null}
+        {shownGroups.map((group, groupIndex) => {
+          const groupItemError =
+            itemError !== null &&
+            group.items.some((item) => item.id === itemError.itemId)
+              ? itemError
+              : null;
+          const isSaving =
+            savingItemId !== null &&
+            group.items.some((item) => item.id === savingItemId);
 
-                <td className={bodyCell}>
-                  <ProductCombobox
-                    products={products}
-                    value={item.item}
-                    tone={
-                      item.expenseType === "One Time Cost"
-                        ? "danger"
-                        : item.expenseType === "Monthly Fixed"
-                          ? "info"
-                          : "default"
-                    }
-                    unitLabel={
-                      item.unit ||
-                      products.find(
-                        (product) =>
-                          String(product.id) === String(item.productId),
-                      )?.unit ||
-                      ""
-                    }
-                    onSelect={(product) =>
-                      selectProduct(group.id, item.id, product)
-                    }
-                    onTextChange={(text) =>
-                      changeItemText(group.id, item.id, text)
-                    }
-                    onInputRef={(element) => {
-                      if (element) {
-                        itemInputRefs.current.set(item.id, element);
-                      } else {
-                        itemInputRefs.current.delete(item.id);
-                      }
-                    }}
-                    ariaLabel={`Item, date row ${groupIndex + 1}, item ${itemIndex + 1}`}
-                  />
-                  {itemError?.itemId === item.id ? (
-                    <p role="alert" className="px-3 pb-2 text-xs text-red-600">
-                      {itemError.message}
-                    </p>
-                  ) : null}
-                </td>
+          return (
+            <ExpenseGroupRow
+              key={group.id}
+              group={group}
+              groupIndex={groupIndex}
+              products={products}
+              productUnitById={productUnitById}
+              isSelected={group.id === selectedGroupId}
+              itemError={groupItemError}
+              isSaving={isSaving}
+              itemInputRefs={itemInputRefs}
+              expenseTypeRefs={expenseTypeRefs}
+              unitPriceInputRefs={unitPriceInputRefs}
+              qtyInputRefs={qtyInputRefs}
+              onSelectDate={handleSelectDate}
+              onDateChange={updateDate}
+              onItemChange={updateItem}
+              onSelectProduct={selectProduct}
+              onItemTextChange={changeItemText}
+              onExpenseTypeChange={updateExpenseType}
+              onAddItem={addItem}
+              onSaveItem={saveItemAndAddRow}
+              onRequestDelete={requestDeleteGroup}
+            />
+          );
+        })}
 
-                <td className={bodyCell}>
-                  <select
-                    ref={(element) => {
-                      if (element) {
-                        expenseTypeRefs.current.set(item.id, element);
-                      } else {
-                        expenseTypeRefs.current.delete(item.id);
-                      }
-                    }}
-                    value={item.expenseType}
-                    onChange={(event) =>
-                      updateExpenseType(
-                        group.id,
-                        item.id,
-                        event.target.value as ExpenseType,
-                      )
-                    }
-                    onKeyDown={(event) => {
-                      if (event.key !== "Tab" || event.shiftKey) return;
-
-                      event.preventDefault();
-                      unitPriceInputRefs.current.get(item.id)?.focus();
-                    }}
-                    aria-label={`Expense type, date row ${groupIndex + 1}, item ${itemIndex + 1}`}
-                    className={`${inputClass} cursor-pointer ${
-                      item.expenseType === "One Time Cost"
-                        ? "text-red-600"
-                        : item.expenseType === "Monthly Fixed"
-                          ? "text-blue-600"
-                          : "text-zinc-900"
-                    }`}
-                  >
-                    {EXPENSE_TYPES.map((type) => (
-                      <option key={type} value={type}>
-                        {type}
-                      </option>
-                    ))}
-                  </select>
-                </td>
-
-                <td key="unit-price" className={bodyCell}>
-                  <input
-                    ref={(element) => {
-                      if (element) {
-                        unitPriceInputRefs.current.set(item.id, element);
-                      } else {
-                        unitPriceInputRefs.current.delete(item.id);
-                      }
-                    }}
-                    type="number"
-                    inputMode="decimal"
-                    min="0"
-                    step="0.5"
-                    defaultValue={item.unitPrice ?? ""}
-                    onChange={(event) =>
-                      updateItem(
-                        group.id,
-                        item.id,
-                        "unitPrice",
-                        event.target.value === ""
-                          ? null
-                          : Number(event.target.value),
-                      )
-                    }
-                    onKeyDown={(event) => {
-                      if (event.key !== "Tab" || event.shiftKey) return;
-
-                      event.preventDefault();
-                      qtyInputRefs.current.get(item.id)?.focus();
-                    }}
-                    placeholder="0.00"
-                    aria-label={`Unit price, date row ${groupIndex + 1}, item ${itemIndex + 1}`}
-                    className={`${inputClass} text-right text-zinc-900`}
-                  />
-                </td>
-
-                <td key="qty" className={bodyCell}>
-                  <input
-                    ref={(element) => {
-                      if (element) {
-                        qtyInputRefs.current.set(item.id, element);
-                      } else {
-                        qtyInputRefs.current.delete(item.id);
-                      }
-                    }}
-                    type="number"
-                    inputMode="decimal"
-                    min="0"
-                    step="0.5"
-                    defaultValue={item.qty ?? ""}
-                    onChange={(event) =>
-                      updateItem(
-                        group.id,
-                        item.id,
-                        "qty",
-                        event.target.value === ""
-                          ? null
-                          : Number(event.target.value),
-                      )
-                    }
-                    onKeyDown={(event) => {
-                      if (event.key !== "Enter" || event.nativeEvent.isComposing) {
-                        return;
-                      }
-
-                      event.preventDefault();
-                      void saveItemAndAddRow(group, item);
-                    }}
-                    placeholder="0"
-                    aria-label={`Quantity, date row ${groupIndex + 1}, item ${itemIndex + 1}`}
-                    className={`${inputClass} text-right text-zinc-900`}
-                  />
-                </td>
-
-                <td className={bodyCell}>
-                  {/* Auto-calculated from qty × unit price; not editable. */}
-                  <div
-                    className={`flex h-10 items-center justify-end px-3 text-sm tabular-nums ${
-                      item.expenseType === "One Time Cost"
-                        ? "font-bold text-red-600"
-                        : item.expenseType === "Monthly Fixed"
-                          ? "font-bold text-blue-600"
-                          : "text-zinc-700"
-                    }`}
-                  >
-                    {item.amount === null ? "" : item.amount.toFixed(2)}
-                  </div>
-                </td>
-
-                {itemIndex === 0
-                  ? renderDeleteCell(group, group.items.length)
-                  : null}
-              </tr>
-            ))}
-
-            <tr>
-              {group.items.length === 0 ? (
-                renderDateCell(group, groupIndex)
-              ) : (
-                <td className={bodyCell} />
-              )}
-              <td colSpan={4} className={bodyCell}>
-                <button
-                  type="button"
-                  onClick={() => addItem(group.id)}
-                  className="flex h-9 w-full cursor-pointer items-center gap-1.5 px-3 text-left text-sm font-medium text-emerald-600 transition-colors hover:bg-emerald-50 hover:text-emerald-700"
-                >
-                  <Icon name="plus" className="h-4 w-4" />
-                  Add item
-                </button>
-                {group.items.some((item) => item.id === savingItemId) ? (
-                  <p role="status" className="px-3 pb-2 text-xs text-zinc-500">
-                    Saving item…
-                  </p>
-                ) : null}
-              </td>
-              <td
-                className={`${bodyCell} pr-3 text-right text-sm font-bold tabular-nums text-zinc-900`}
-              >
-                <span className="sr-only">Total: </span>
-                {groupTotal(group.items).toFixed(2)}
-              </td>
-              {group.items.length === 0 ? (
-                renderDeleteCell(group, 1)
-              ) : (
-                <td className={bodyCell} />
-              )}
-            </tr>
-          </tbody>
-        ))}
-
-        {canAddDate ? (
+        {canAddDate && !hasMoreGroups ? (
           <tfoot>
             <tr>
               <td colSpan={7} className={bodyCell}>

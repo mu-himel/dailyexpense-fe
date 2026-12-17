@@ -1,6 +1,7 @@
 import { createAsyncThunk, createSlice, type PayloadAction } from "@reduxjs/toolkit";
 import type { ExpenseGroup, ExpenseType } from "@/components/expenses/expense-grid";
 import { listExpenses, type DailyExpense } from "@/lib/expense-service";
+import { roundAmount } from "@/lib/format";
 
 export type TabExpensesStatus = "idle" | "loading" | "succeeded" | "failed";
 
@@ -47,7 +48,12 @@ function toExpenseGroup(record: DailyExpense): ExpenseGroup {
         : "Regular",
       qty: cost.qty ?? null,
       unitPrice: cost.unitPrice ?? null,
-      amount: cost.totalPrice ?? null,
+      // Backend rows may store the raw product (e.g. 13.33 * 12 = 159.96);
+      // round to the grid's whole-taka amount so loaded rows match new edits.
+      amount:
+        cost.totalPrice === null || cost.totalPrice === undefined
+          ? null
+          : roundAmount(cost.totalPrice),
     })),
   };
 }

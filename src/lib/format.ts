@@ -18,3 +18,11 @@ export function formatCurrency(value: number) {
 export function formatDate(value: string) {
   return date.format(new Date(`${value}T00:00:00`));
 }
+
+/**
+ * Rounds money totals to the nearest whole taka. The grid displays amounts with
+ * two decimals (e.g. 140.04 becomes 140.00, 159.96 becomes 160.00).
+ */
+export function roundAmount(value: number) {
+  return Math.round(value);
+}

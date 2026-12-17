@@ -149,9 +149,8 @@ export default function Tabs({
     const forced = lastReloadKey.current !== reloadKey;
     lastReloadKey.current = reloadKey;
 
-    // Groups are cached per tab, so revisiting a tab renders from the store
-    // instead of blanking out for another request. A `reloadKey` bump (after a
-    // save or delete) forces a refetch.
+    // A `reloadKey` bump (selecting a tab, retrying, or a save/delete) forces a
+    // refetch. Otherwise cached groups render without a duplicate request.
     if (!forced && activeTabStatus !== undefined) return;
 
     void dispatch(
@@ -216,12 +215,20 @@ export default function Tabs({
 
     let runningCost = 0;
     let totalExtraCost = 0;
+    let fixedCost = 0;
+    let oneTimeCost = 0;
 
     for (const group of groupsUpToDate) {
       for (const item of group.items) {
         const amount = item.amount ?? 0;
 
         runningCost += amount;
+
+        if (item.expenseType === "Monthly Fixed") {
+          fixedCost += amount;
+        } else if (item.expenseType === "One Time Cost") {
+          oneTimeCost += amount;
+        }
 
         if (item.expenseType !== "Regular") {
           totalExtraCost += amount;
@@ -233,7 +240,11 @@ export default function Tabs({
       date: selectedGroup?.date ?? null,
       runningCost,
       totalExtraCost,
-      cashInHand: activeTab.budget - runningCost,
+      fixedCost,
+      oneTimeCost,
+      regularCost: runningCost - totalExtraCost,
+      regularBudgetDifference:
+        runningCost - totalExtraCost - activeTab.budget,
     };
   }, [activeTab, activeGroups, selectedGroup]);
 
@@ -249,13 +260,19 @@ export default function Tabs({
   }
 
   function selectTab(tab: Tab) {
-    if (tab.id === activeTab?.id) return;
+    const isSameTab = tab.id === activeTab?.id;
 
-    // Restore this tab's last scroll offset when its grid mounts again.
-    setInitialScrollTop(scrollPositions.current.get(tab.id) ?? 0);
-    // A date picked in the previous tab must not filter the new tab's totals.
-    setSelectedGroupId(null);
-    setActiveId(tab.id);
+    if (!isSameTab) {
+      // Restore this tab's last scroll offset when its grid mounts again.
+      setInitialScrollTop(scrollPositions.current.get(tab.id) ?? 0);
+      // A date picked in the previous tab must not filter the new tab's totals.
+      setSelectedGroupId(null);
+      setActiveId(tab.id);
+    }
+
+    // Every tab click re-reads the month from the backend, including revisits
+    // and clicks on the already-active tab.
+    setReloadKey((value) => value + 1);
   }
 
   function addTab(month: number, year: number) {

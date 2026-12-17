@@ -7,8 +7,17 @@ export type RunningCostDetail = {
   runningCost: number;
   /** Total of non-Regular expense amounts through `date`. */
   totalExtraCost: number;
-  /** Remaining monthly budget after expenses up to and including `date`. */
-  cashInHand: number | null;
+  /** Total of Monthly Fixed expense amounts through `date`. */
+  fixedCost: number;
+  /** Total of One Time Cost expense amounts through `date`. */
+  oneTimeCost: number;
+  /**
+   * Running cost minus total extra cost through `date` (the Regular expense
+   * total).
+   */
+  regularCost: number;
+  /** Regular cost minus the tab's budget; positive means over budget. */
+  regularBudgetDifference: number;
 };
 
 type RunningCostAsideProps = {
@@ -44,6 +53,18 @@ export default function RunningCostAside({ detail }: RunningCostAsideProps) {
               </dd>
             </div>
             <div className="flex items-baseline justify-between gap-3">
+              <dt className="text-zinc-600">Fixed Cost</dt>
+              <dd className="text-blue-600">
+                <Amount value={detail.fixedCost} />
+              </dd>
+            </div>
+            <div className="flex items-baseline justify-between gap-3 border-b border-zinc-200 pb-3">
+              <dt className="text-zinc-600">One Time Cost</dt>
+              <dd className="text-red-600">
+                <Amount value={detail.oneTimeCost} />
+              </dd>
+            </div>
+            <div className="flex items-baseline justify-between gap-3">
               <dt className="text-zinc-600">Total Extra Cost</dt>
               <dd className="text-red-600">
                 <Amount value={detail.totalExtraCost} />
@@ -53,18 +74,22 @@ export default function RunningCostAside({ detail }: RunningCostAsideProps) {
 
           <div className="mt-3 border-t border-zinc-200 pt-3">
             <div className="flex items-baseline justify-between gap-3">
-              <span className="text-zinc-600">Cash In Hand</span>
-              {detail.cashInHand === null ? (
-                <span className="font-semibold text-zinc-400">—</span>
-              ) : (
-                <span
-                  className={`font-semibold tabular-nums ${
-                    detail.cashInHand < 0 ? "text-red-600" : "text-emerald-700"
-                  }`}
-                >
-                  {formatCurrency(detail.cashInHand)}
-                </span>
-              )}
+              <span className="text-zinc-600">Regular Cost</span>
+              <span className="font-semibold tabular-nums text-emerald-700">
+                {formatCurrency(detail.regularCost)}
+              </span>
+            </div>
+            <div className="mt-2 flex items-baseline justify-between gap-3">
+              <span className="text-zinc-600">Budget Difference</span>
+              <span
+                className={`font-semibold tabular-nums ${
+                  detail.regularBudgetDifference > 0
+                    ? "text-red-600"
+                    : "text-emerald-700"
+                }`}
+              >
+                {formatCurrency(detail.regularBudgetDifference)}
+              </span>
             </div>
           </div>
         </div>
