@@ -18,6 +18,10 @@ export type RunningCostDetail = {
   regularCost: number;
   /** Regular cost minus the tab's budget; positive means over budget. */
   regularBudgetDifference: number;
+  /** Tab budget plus the cumulative fixed cost through `date`. */
+  budgetPlusFixedCost: number;
+  /** Regular cost plus fixed cost through `date`. */
+  regularPlusFixedCost: number;
 };
 
 type RunningCostAsideProps = {
@@ -89,6 +93,21 @@ export default function RunningCostAside({ detail }: RunningCostAsideProps) {
                 }`}
               >
                 {formatCurrency(detail.regularBudgetDifference)}
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-3 border-t border-zinc-200 pt-3">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="text-zinc-600">Planned Budget</span>
+              <span className="font-semibold tabular-nums text-zinc-900">
+                {formatCurrency(detail.budgetPlusFixedCost)}
+              </span>
+            </div>
+            <div className="mt-2 flex items-baseline justify-between gap-3">
+              <span className="text-zinc-600">Recurring Cost</span>
+              <span className="font-semibold tabular-nums text-zinc-900">
+                {formatCurrency(detail.regularPlusFixedCost)}
               </span>
             </div>
           </div>

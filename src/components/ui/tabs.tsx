@@ -236,15 +236,18 @@ export default function Tabs({
       }
     }
 
+    const regularCost = runningCost - totalExtraCost;
+
     return {
       date: selectedGroup?.date ?? null,
       runningCost,
       totalExtraCost,
       fixedCost,
       oneTimeCost,
-      regularCost: runningCost - totalExtraCost,
-      regularBudgetDifference:
-        runningCost - totalExtraCost - activeTab.budget,
+      regularCost,
+      regularBudgetDifference: regularCost - activeTab.budget,
+      budgetPlusFixedCost: activeTab.budget + fixedCost,
+      regularPlusFixedCost: regularCost + fixedCost,
     };
   }, [activeTab, activeGroups, selectedGroup]);
 
